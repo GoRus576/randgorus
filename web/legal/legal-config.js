@@ -1,0 +1,1 @@
+window.RANDGORUS_LEGAL={version:"2026-09-12-r3",index:"/legal/",agreement:"/legal/agreement.html",privacy:"/legal/privacy.html",giveawayRules:"/legal/giveaway-rules.html",organizerTerms:"/legal/organizer-terms.html"};

@@ -1,0 +1,84 @@
+let allGiveaways=[];
+let currentSort='new';
+let currentQuery='';
+let catalogHasMore=false;
+let catalogLoading=false;
+let catalogRequestSeq=0;
+const CATALOG_PAGE_SIZE=48;
+let rgInitialDataResolved=false;
+let rgResolveInitialData;
+window.rgInitialDataReady=new Promise(resolve=>{rgResolveInitialData=resolve;});
+
+function renderCatalogPlaceholder(){
+  const c=document.getElementById('catalog');
+  if(!c||c.children.length)return;
+  c.innerHTML='<div class="card rg-catalog-placeholder"><div class="photo">🎁</div><div><span class="badge">ЗАГРУЗКА</span><h3>Подготавливаем розыгрыши…</h3><div class="meta-line">Данные загружаются</div><button class="join-btn" type="button" disabled>ПОДОЖДИТЕ</button></div></div>';
+}
+
+async function loadCatalog(reset=true){
+  const c=document.getElementById('catalog');if(!c)return;
+  if(catalogLoading&&!reset)return;
+  const seq=++catalogRequestSeq;
+  catalogLoading=true;
+  if(reset){allGiveaways=[];catalogHasMore=false;if(!c.children.length)renderCatalogPlaceholder();c.classList.add('rg-catalog-loading');}
+  const offset=reset?0:allGiveaways.length;
+  const qs=new URLSearchParams({sort:currentSort,q:currentQuery,limit:String(CATALOG_PAGE_SIZE),offset:String(offset)});
+  try{
+    const r=await fetch('/api/giveaways?'+qs.toString(),{cache:'no-store'});
+    const rows=await r.json();
+    if(!r.ok||!Array.isArray(rows))throw Error(rows?.error||'Ошибка получения данных');
+    if(seq!==catalogRequestSeq)return;
+    allGiveaways=reset?rows:allGiveaways.concat(rows);
+    catalogHasMore=r.headers.get('X-RandGoRus-Has-More')==='1';
+    renderCatalog(allGiveaways);
+  }catch(e){
+    if(seq!==catalogRequestSeq)return;
+    if(reset)c.innerHTML='<div class="empty">'+escapeHtml(e.message||'Ошибка получения розыгрышей')+'</div>';
+    else if(typeof showNotice==='function')showNotice(e.message||'Не удалось показать ещё');
+  }finally{if(seq===catalogRequestSeq){catalogLoading=false;c.classList.remove('rg-catalog-loading');}}
+}
+
+function ensureHotContestStyles(){
+  if(document.getElementById('rgHotContestStyles'))return;
+  const s=document.createElement('style');s.id='rgHotContestStyles';
+  s.textContent='.rg-hot-contest{position:relative!important;border:1px solid rgba(255,196,46,.95)!important;box-shadow:0 0 0 1px rgba(255,196,46,.24),0 0 26px rgba(255,174,0,.22)!important;background:linear-gradient(180deg,rgba(255,184,0,.06),rgba(12,10,8,.98))!important}.rg-hot-contest:before{content:"🔥";position:absolute;z-index:2;right:10px;top:10px;width:34px;height:34px;display:grid;place-items:center;border-radius:50%;background:rgba(20,14,5,.92);border:1px solid rgba(255,196,46,.72);box-shadow:0 0 18px rgba(255,174,0,.35);font-size:18px}.badge.hot-day{background:linear-gradient(90deg,#ffb300,#ffe08a)!important;color:#1b1200!important;border-color:#ffd15a!important;box-shadow:0 0 16px rgba(255,179,0,.28)!important;font-weight:900!important}.rg-growth{margin:9px 0 10px;padding:9px 10px;border-radius:11px;background:rgba(212,175,55,.07);border:1px solid rgba(212,175,55,.28)}.rg-growth-head{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#f2d6a2;font-size:12px;font-weight:900}.rg-growth-track{height:7px;margin:7px 0 5px;border-radius:999px;background:#242018;overflow:hidden;border:1px solid rgba(212,175,55,.18)}.rg-growth-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#b98413,#ffe08a);box-shadow:0 0 10px rgba(255,196,46,.25)}.rg-growth small{display:block;color:#a8a8a8;font-size:9px;line-height:1.35}';
+  document.head.appendChild(s);
+}
+
+function renderCatalog(items){
+  const c=document.getElementById('catalog');if(!c)return;
+  if(!items.length){c.innerHTML='<div class="empty">Розыгрыши пока не найдены</div>';return;}
+  c.innerHTML='';
+  items.forEach(g=>{
+    const ended=!!g.ended&&g.status==='active';
+    const isHot=false;
+    const el=document.createElement('article');el.className='card'+(isHot?' rg-hot-contest':'');
+    const image=g.image_url?'<img src="'+escapeHtml(g.image_url)+'" alt="Приз" loading="lazy" onerror="this.remove();this.parentElement.classList.add(\'no-image\');this.parentElement.textContent=\'🎁\'">':'🎁';
+    const badge=ended?'ОЖИДАЕТ ИТОГОВ':currentSort==='popular'?'ПОПУЛЯРНЫЙ':currentSort==='soon'?'РОЗЫГРЫШ ПОДХОДИТ К КОНЦУ':currentSort==='completed'?'РОЗЫГРЫШ ЗАВЕРШЕН':'НОВЫЙ';
+    const hot=ended?' soon':currentSort==='new'?' new-blue':currentSort==='popular'?' active-green':currentSort==='soon'?' soon':currentSort==='completed'?' finished':'';
+    const action=currentSort==='completed'?'ИНФОРМАЦИЯ':ended?'ИТОГИ СКОРО':'УЧАСТВОВАТЬ';
+    const growthNow=Math.max(0,Number(g.growth_prize_rub||0)),growthMax=Math.max(1,Number(g.growth_max_rub||10000)),growthPct=Math.max(0,Math.min(100,Number(g.growth_progress_percent||0)));
+    const growth=!ended&&currentSort!=='completed'?'<div class="rg-growth"><div class="rg-growth-head"><span>💰 Приз растёт</span><strong>'+growthNow.toLocaleString('ru-RU')+' ₽ / '+growthMax.toLocaleString('ru-RU')+' ₽</strong></div><div class="rg-growth-track"><div class="rg-growth-fill" style="width:'+growthPct+'%"></div></div><small>+2 ₽ за каждого участника · максимум 10 000 ₽</small></div>':'';
+    el.innerHTML='<div class="photo">'+image+'</div><div><span class="badge'+hot+'">'+badge+'</span><h3>'+escapeHtml(g.title||'Без названия')+'</h3><div class="meta-line">👥 <strong>'+Number(g.participants||0).toLocaleString('ru-RU')+'</strong> участников</div>'+growth+'<div class="meta-line">⏳ '+escapeHtml(g.end_date||'Дата уточняется')+(g.end_time?' '+escapeHtml(g.end_time):'')+'</div><button class="join-btn" onclick="openContestPage('+Number(g.id)+')">'+action+'</button></div>';
+    c.appendChild(el);
+  });
+  if(catalogHasMore){
+    const more=document.createElement('button');
+    more.type='button';more.className='create-btn secondary catalog-more';more.textContent='ПОКАЗАТЬ ЕЩЁ';
+    more.onclick=()=>loadCatalog(false);c.appendChild(more);
+  }
+}
+
+function escapeHtml(v){return String(v).replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[s]));}
+window.setSort=s=>{currentSort=['new','popular','soon','completed'].includes(String(s))?String(s):'new';loadCatalog(true);};
+window.loadMoreCatalog=()=>loadCatalog(false);
+
+document.addEventListener('DOMContentLoaded',async()=>{
+  const s=document.getElementById('search');
+  let timer=null;
+  if(s)s.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(()=>{currentQuery=s.value.trim();loadCatalog(true);},250);});
+  try{await Promise.allSettled([loadCatalog(true),loadStats()]);}
+  finally{if(!rgInitialDataResolved){rgInitialDataResolved=true;rgResolveInitialData?.(true);}}
+});
+
+async function loadStats(){try{const r=await fetch('/api/stats',{cache:'no-store'});const s=await r.json();if(!r.ok)return;document.getElementById('completedCount').textContent=Number(s.completed||0).toLocaleString('ru-RU');document.getElementById('participantsCount').textContent=Number(s.participants||0).toLocaleString('ru-RU');document.getElementById('winnersCount').textContent=Number(s.winners||0).toLocaleString('ru-RU');window.RG_GROWTH_BANNER={prize:Number(s.growth_prize_rub||0),max:Number(s.growth_max_rub||10000),users:Number(s.unique_participants||0),target:Number(s.growth_target_participants||5000)};if(typeof window.rgRefreshGrowthBanner==='function')window.rgRefreshGrowthBanner();}catch(e){}}

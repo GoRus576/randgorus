@@ -1,0 +1,10 @@
+node_modules/
+.env
+*.db
+randgorus.db
+data/
+data-backups/
+backups/
+image-ai/
+*.log
+*.bak*
