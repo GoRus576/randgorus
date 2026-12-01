@@ -197,6 +197,9 @@ mustFail('invalid bot state insert', () => db.prepare("INSERT INTO bot_states(us
 db.prepare("INSERT INTO bot_states(user_id,state_json,updated_at) VALUES('100','{}',1)").run();
 mustFail('invalid bot state update', () => db.prepare("UPDATE bot_states SET state_json='not-json' WHERE user_id='100'").run(), 'invalid_bot_state');
 db.prepare('INSERT INTO giveaway_participants(giveaway_id,user_id) VALUES(?,?)').run(id,'200');
+mustFail('participant identity update before draw', () => db.prepare("UPDATE giveaway_participants SET user_id='300' WHERE giveaway_id=? AND user_id='200'").run(id), 'participant_identity_locked');
+mustFail('participant delete before draw', () => db.prepare("DELETE FROM giveaway_participants WHERE giveaway_id=? AND user_id='200'").run(id), 'participant_history_locked');
+mustFail('duplicate participation', () => db.prepare("INSERT INTO giveaway_participants(giveaway_id,user_id) VALUES(?,'200')").run(id));
 mustFail('chat orphan giveaway', () => db.prepare("INSERT INTO chat_messages(giveaway_id,thread_user_id,sender_id,sender_name,message) VALUES(999,'200','200','P','hello')").run(), 'invalid_chat_message');
 mustFail('chat invalid sender', () => db.prepare("INSERT INTO chat_messages(giveaway_id,thread_user_id,sender_id,sender_name,message) VALUES(?,'200','abc','P','hello')").run(id), 'invalid_chat_message');
 mustFail('chat invalid thread participant', () => db.prepare("INSERT INTO chat_messages(giveaway_id,thread_user_id,sender_id,sender_name,message) VALUES(?,'300','100','Organizer','hello')").run(id), 'invalid_chat_message');
@@ -226,6 +229,7 @@ mustFail('bad draw counts', () => db.prepare(`INSERT INTO giveaway_draws(giveawa
 mustFail('participant history delete', () => db.prepare("DELETE FROM giveaway_participants WHERE giveaway_id=? AND user_id='200'").run(id), 'participant_history_locked');
 mustFail('participant history update', () => db.prepare("UPDATE giveaway_participants SET eligibility_reason='changed' WHERE giveaway_id=? AND user_id='200'").run(id), 'participant_history_locked');
 mustFail('second draw for giveaway', () => db.prepare(`INSERT INTO giveaway_draws(giveaway_id,draw_uuid,mode,participants_count,participants_hash,winners_json,eligible_participants_count,ineligible_participants_count,eligible_participants_hash,eligibility_verified) VALUES(?,?,?,?,?,?,?,?,?,?)`).run(id,'draw-second','test',1,'hash','["200"]',1,0,'eligible-hash',1));
+mustFail('winner insert after draw', () => db.prepare("INSERT OR IGNORE INTO giveaway_winners(giveaway_id,user_id) VALUES(?,'200')").run(id), 'winner_history_locked');
 mustFail('winner update', () => db.prepare("UPDATE giveaway_winners SET winner_name='Changed' WHERE giveaway_id=?").run(id), 'winner_history_locked');
 mustFail('winner delete', () => db.prepare('DELETE FROM giveaway_winners WHERE giveaway_id=?').run(id), 'winner_history_locked');
 mustFail('draw update', () => db.prepare("UPDATE giveaway_draws SET mode='changed' WHERE giveaway_id=?").run(id), 'draw_history_locked');
