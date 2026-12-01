@@ -12,6 +12,9 @@ export function applyDatabaseInvariants(db) {
     'trg_giveaway_terms_lock',
     'trg_giveaway_no_delete_history',
     'trg_participant_valid_insert',
+    'trg_participant_identity_lock',
+    'trg_participant_no_delete',
+    'trg_winner_no_insert_after_draw',
     'trg_finished_giveaway_immutable',
     'trg_draw_commitment_lock',
     'trg_winner_valid_insert',
@@ -142,6 +145,17 @@ export function applyDatabaseInvariants(db) {
             AND COALESCE(g.organizer_id,'')<>COALESCE(NEW.user_id,'')
         )
       BEGIN SELECT RAISE(ABORT,'participant_not_allowed'); END;
+
+      CREATE TRIGGER trg_participant_identity_lock BEFORE UPDATE OF id,giveaway_id,user_id,created_at ON giveaway_participants
+      WHEN NEW.id IS NOT OLD.id OR NEW.giveaway_id IS NOT OLD.giveaway_id OR NEW.user_id IS NOT OLD.user_id OR NEW.created_at IS NOT OLD.created_at
+      BEGIN SELECT RAISE(ABORT,'participant_identity_locked'); END;
+
+      CREATE TRIGGER trg_participant_no_delete BEFORE DELETE ON giveaway_participants
+      BEGIN SELECT RAISE(ABORT,'participant_history_locked'); END;
+
+      CREATE TRIGGER trg_winner_no_insert_after_draw BEFORE INSERT ON giveaway_winners
+      WHEN EXISTS(SELECT 1 FROM giveaway_draws d WHERE d.giveaway_id=NEW.giveaway_id)
+      BEGIN SELECT RAISE(ABORT,'winner_history_locked'); END;
 
       CREATE TRIGGER trg_finished_giveaway_immutable BEFORE UPDATE ON giveaways
       WHEN OLD.status IN ('finished','completed') AND (
