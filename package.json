@@ -6,7 +6,7 @@
   "scripts": {
     "test": "node schema-test.mjs && node invariant-test.mjs && node draw-proof-test.mjs && node frontend-test.mjs && bash smoke-test.sh",
     "check": "node --check db-schema.js && node --check db-invariants.js && node --check draw-proof.js && node --check frontend-test.mjs && node --check index.js && node --check web/server.js && node --check web/app-fixes.js && node --check web/details.js && node --check web/catalog.js && node --check web/auth.js",
-    "test:db": "node schema-test.mjs && node invariant-test.mjs && node draw-proof-test.mjs",
+    "test:db": "node schema-test.mjs && node invariant-test.mjs && node draw-proof-test.mjs && node channel-events-test.mjs",
     "test:frontend": "node frontend-test.mjs"
   },
   "keywords": [],
