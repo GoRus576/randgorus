@@ -1074,7 +1074,18 @@ bot.action('role_organizer', showOrganizerMenu);
 
 bot.on('bot_added', async ctx => {
   try {
-    const row = await syncChannelRecord(ctx.update?.chat_id ?? ctx.chatId);
+    const chatId = Number(ctx.update?.chat_id ?? ctx.chatId);
+    if (!Number.isSafeInteger(chatId) || chatId === 0) return;
+    let row;
+    for (const delay of [0, 5000, 10000, 15000]) {
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      try {
+        row = await syncChannelRecord(chatId);
+        break;
+      } catch (error) {
+        if (delay === 15000) throw error;
+      }
+    }
     const owner = String(row?.owner_user_id || '');
     const title = escapeHtml(row.title || 'Без названия');
     let text;
