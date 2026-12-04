@@ -726,17 +726,15 @@ async function showOrganizerMenu(ctx) {
   await ctx.reply('🎁 <b>Раздел организатора</b>\n\nЗдесь можно создать розыгрыш, подключить канал, смотреть свои конкурсы и статистику.', { format: 'html', attachments: [organizerKeyboard(userId)] });
 }
 
-async function syncChannelRecord(chatId, ownerUserId) {
+async function syncChannelRecord(chatId) {
   const safeChatId = Number(chatId);
-  if (!Number.isFinite(safeChatId) || safeChatId === 0) throw new Error('Некорректный канал MAX');
+  if (!Number.isSafeInteger(safeChatId) || safeChatId === 0) throw new Error('Некорректный канал MAX');
   const chat = await bot.api.getChat(safeChatId);
   const membership = await bot.api.getChatMembership(Number(chatId));
   const isAdmin = !!membership?.is_admin || !!membership?.is_owner;
   const isChannel = String(chat?.type || '').toLowerCase() === 'channel';
-  const rawOwner = String(isChannel ? (chat?.owner_id || ownerUserId || '') : (ownerUserId || chat?.owner_id || ''));
-  const fallbackOwner = String(ownerUserId || chat?.owner_id || '');
-  const owner = /^\d+$/.test(rawOwner) ? rawOwner : (/^\d+$/.test(fallbackOwner) ? fallbackOwner : '');
-  if (!owner) throw new Error('Не удалось определить пользователя, подключившего чат');
+  const owner = String(chat?.owner_id ?? '');
+  if (!isChannel || !/^[1-9]\d*$/.test(owner) || !isAdmin) throw new Error('Канал, владелец или права бота не подтверждены MAX');
   const link = String(chat?.link || '');
   db.prepare(`INSERT INTO channels(chat_id,owner_user_id,title,link,normalized_link,is_channel,bot_is_admin,active,updated_at) VALUES(?,?,?,?,?,?,?,1,datetime('now')) ON CONFLICT(chat_id) DO UPDATE SET owner_user_id=excluded.owner_user_id,title=excluded.title,link=excluded.link,normalized_link=excluded.normalized_link,is_channel=excluded.is_channel,bot_is_admin=excluded.bot_is_admin,active=1,updated_at=datetime('now')`).run(Number(chatId), owner, String(chat?.title || ''), link, normalizeMaxLink(link), isChannel ? 1 : 0, isAdmin ? 1 : 0);
   return db.prepare('SELECT * FROM channels WHERE chat_id=?').get(Number(chatId));
@@ -1070,10 +1068,8 @@ bot.action('role_contestant', showContestantMenu);
 bot.action('role_organizer', showOrganizerMenu);
 
 bot.on('bot_added', async ctx => {
-  const actor = getUserId(ctx) || String(ctx.update?.user?.user_id || ctx.update?.user?.id || '');
   try {
-    console.log('bot_added event:', ctx.chatId, 'actor:', actor, 'is_channel:', !!ctx.update?.is_channel);
-    const row = await syncChannelRecord(ctx.chatId, actor);
+    const row = await syncChannelRecord(ctx.update?.chat_id ?? ctx.chatId);
     const owner = String(row?.owner_user_id || '');
     const title = escapeHtml(row.title || 'Без названия');
     let text;
@@ -1085,7 +1081,7 @@ bot.on('bot_added', async ctx => {
       text = '⚠️ Бот добавлен в канал «' + title + '», но пока не является администратором. Назначьте RandGoRus администратором канала.';
     }
     const state = !Number(row.is_channel) ? 'not_channel' : (row.bot_is_admin ? 'admin' : 'member');
-    const targets = Array.from(new Set([owner, actor].filter(x => /^\d+$/.test(String(x || '')))));
+    const targets = [owner].filter(x => /^[1-9]\d*$/.test(x));
     for (const uid of targets) {
       try {
         await bot.api.sendMessageToUser(Number(uid), text, { format: 'html' });
@@ -1098,7 +1094,8 @@ bot.on('bot_added', async ctx => {
 });
 
 bot.on('bot_removed', async ctx => {
-  const chatId = Number(ctx.chatId);
+  const chatId = Number(ctx.update?.chat_id ?? ctx.chatId);
+  if (!Number.isSafeInteger(chatId) || chatId === 0) return;
   const row = db.prepare('SELECT is_channel FROM channels WHERE chat_id=?').get(chatId);
   db.prepare("UPDATE channels SET active=0,bot_is_admin=0,updated_at=datetime('now') WHERE chat_id=?").run(chatId);
   if (Number(row?.is_channel) === 1 || ctx.update?.is_channel) await pauseGiveawaysForChannel(chatId, 'бот удалён из обязательного канала');
