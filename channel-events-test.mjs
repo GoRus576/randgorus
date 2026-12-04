@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 const source=fs.readFileSync(new URL('./index.js',import.meta.url),'utf8');
 const rows=new Map(), handlers={}, notices=[], pauses=[];
+let verifiedOwner=42;
 let chat={type:'channel',owner_id:42,title:'Test'}, membership={is_admin:true};
-const bot={on:(name,fn)=>handlers[name]=fn,api:{getChat:async()=>chat,getChatMembership:async()=>membership,sendMessageToUser:async id=>notices.push(id)}};
+const bot={on:(name,fn)=>handlers[name]=fn,api:{getChat:async()=>chat,getChatMembership:async()=>membership,getChatMembers:async()=>({members:[{user_id:verifiedOwner,is_owner:true}]}),sendMessageToUser:async id=>notices.push(id)}};
 const db={prepare:sql=>({get:id=>rows.get(id),run:(...a)=>{if(sql.startsWith('INSERT'))rows.set(a[0],{chat_id:a[0],owner_user_id:a[1],title:a[2],is_channel:a[5],bot_is_admin:a[6],active:1});else if(rows.has(a[0]))Object.assign(rows.get(a[0]),{active:0,bot_is_admin:0});}})};
 const context=vm.createContext({bot,db,normalizeMaxLink:x=>x,escapeHtml:x=>x,enqueueNotification:()=>{},processNotificationOutbox:async()=>{},pauseGiveawaysForChannel:async id=>pauses.push(id),console:{error:()=>{}}});
 vm.runInContext(source.slice(source.indexOf('async function syncChannelRecord'),source.indexOf('async function resolveConnectedChannel'))+source.slice(source.indexOf("bot.on('bot_added'"),source.indexOf("bot.action('giveaways_sync'")),context);
@@ -17,4 +18,6 @@ chat={type:'channel',owner_id:42};membership={is_admin:false};await handlers.bot
 await handlers.bot_removed({update:{chat_id:-100}});assert.equal(rows.get(-100).active,0);assert.deepEqual(pauses,[-100]);
 await handlers.bot_removed({update:{chat_id:'invalid'}});assert.deepEqual(pauses,[-100]);
 membership={is_admin:true};await handlers.bot_added({update:{chat_id:-100}});assert.equal(rows.get(-100).active,1);assert.equal(rows.size,1);
-console.log('MAX channel event regression: OK (7 scenarios; mocked API and DB)');
+chat={type:'channel'};await handlers.bot_added({update:{chat_id:-100}});assert.equal(rows.get(-100).owner_user_id,'42');
+verifiedOwner=999;chat={type:'channel',owner_id:42};await handlers.bot_added({update:{chat_id:-300}});assert.equal(rows.has(-300),false);
+console.log('MAX channel event regression: OK (9 scenarios; mocked API and DB)');
