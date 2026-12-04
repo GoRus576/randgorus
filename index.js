@@ -733,8 +733,13 @@ async function syncChannelRecord(chatId) {
   const membership = await bot.api.getChatMembership(Number(chatId));
   const isAdmin = !!membership?.is_admin || !!membership?.is_owner;
   const isChannel = String(chat?.type || '').toLowerCase() === 'channel';
-  const owner = String(chat?.owner_id ?? '');
-  if (!isChannel || !/^[1-9]\d*$/.test(owner) || !isAdmin) throw new Error('Канал, владелец или права бота не подтверждены MAX');
+  if (!isChannel || !isAdmin) throw new Error('Канал или права бота не подтверждены MAX');
+  const previous = db.prepare('SELECT * FROM channels WHERE chat_id=?').get(safeChatId);
+  const candidate = String(chat?.owner_id ?? previous?.owner_user_id ?? '');
+  if (!/^[1-9]\d*$/.test(candidate) || !Number.isSafeInteger(Number(candidate))) throw new Error('Владелец канала не определён');
+  const owners = await bot.api.getChatMembers(safeChatId, {user_ids:[Number(candidate)]});
+  if (!owners?.members?.some(m => String(m.user_id) === candidate && m.is_owner === true)) throw new Error('Владелец канала не подтверждён MAX');
+  const owner = candidate;
   const link = String(chat?.link || '');
   db.prepare(`INSERT INTO channels(chat_id,owner_user_id,title,link,normalized_link,is_channel,bot_is_admin,active,updated_at) VALUES(?,?,?,?,?,?,?,1,datetime('now')) ON CONFLICT(chat_id) DO UPDATE SET owner_user_id=excluded.owner_user_id,title=excluded.title,link=excluded.link,normalized_link=excluded.normalized_link,is_channel=excluded.is_channel,bot_is_admin=excluded.bot_is_admin,active=1,updated_at=datetime('now')`).run(Number(chatId), owner, String(chat?.title || ''), link, normalizeMaxLink(link), isChannel ? 1 : 0, isAdmin ? 1 : 0);
   return db.prepare('SELECT * FROM channels WHERE chat_id=?').get(Number(chatId));
