@@ -2,6 +2,8 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { initializeDatabase } from "./db-schema.js";
+import { createPromotions } from "./promotions.js";
 import { applyDatabaseInvariants } from './db-invariants.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'randgorus-invariants-'));
@@ -9,149 +11,8 @@ const dbPath = path.join(dir, 'test.db');
 const db = new Database(dbPath);
 db.pragma('foreign_keys = ON');
 
-db.exec(`
-CREATE TABLE users (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  max_user_id TEXT UNIQUE NOT NULL,
-  first_name TEXT
-);
-CREATE TABLE giveaways (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  title TEXT NOT NULL,
-  description TEXT,
-  city TEXT,
-  prize TEXT,
-  start_date TEXT,
-  end_date TEXT,
-  winners_count INTEGER DEFAULT 1,
-  status TEXT DEFAULT 'active',
-  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-  geography_type TEXT,
-  region TEXT,
-  delivery_type TEXT,
-  image_url TEXT,
-  channel_url TEXT,
-  organizer_id TEXT,
-  winner_mode TEXT DEFAULT 'auto',
-  end_time TEXT DEFAULT '',
-  channel_chat_id INTEGER,
-  timezone_offset INTEGER DEFAULT 180,
-  image_token TEXT DEFAULT '',
-  manual_draw_notified_at TEXT,
-  suspended_reason TEXT DEFAULT '',
-  suspended_at TEXT,
-  image_path TEXT DEFAULT '',
-  image_mime TEXT DEFAULT '',
-  image_ai_version TEXT DEFAULT '',
-  image_ai_processed_at TEXT,
-  create_request_key TEXT DEFAULT '',
-  draw_seed_secret TEXT DEFAULT '',
-  draw_seed_commitment TEXT DEFAULT '',
-  draw_seed_committed_at TEXT,
-  draw_protocol_version INTEGER DEFAULT 1
-);
-CREATE TABLE giveaway_participants (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  giveaway_id INTEGER NOT NULL,
-  user_id TEXT NOT NULL,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-  eligible_at_draw INTEGER,
-  eligibility_checked_at TEXT,
-  eligibility_reason TEXT DEFAULT '',
-  UNIQUE(giveaway_id,user_id)
-);
-CREATE TABLE giveaway_winners (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  giveaway_id INTEGER NOT NULL,
-  user_id TEXT NOT NULL,
-  selected_at TEXT DEFAULT CURRENT_TIMESTAMP,
-  winner_name TEXT DEFAULT '',
-  winner_profile_url TEXT DEFAULT '',
-  UNIQUE(giveaway_id,user_id)
-);
-CREATE TABLE giveaway_draws (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  giveaway_id INTEGER NOT NULL,
-  draw_uuid TEXT NOT NULL UNIQUE,
-  mode TEXT NOT NULL,
-  participants_count INTEGER NOT NULL,
-  participants_hash TEXT NOT NULL,
-  winners_json TEXT NOT NULL,
-  drawn_at TEXT NOT NULL DEFAULT (datetime('now')),
-  eligible_participants_count INTEGER DEFAULT 0,
-  ineligible_participants_count INTEGER DEFAULT 0,
-  eligible_participants_hash TEXT DEFAULT '',
-  eligibility_verified INTEGER DEFAULT 0,
-  draw_seed_reveal TEXT DEFAULT '',
-  draw_commitment TEXT DEFAULT '',
-  draw_randomness_hash TEXT DEFAULT '',
-  draw_material_hash TEXT DEFAULT '',
-  algorithm TEXT DEFAULT '',
-  protocol_version INTEGER DEFAULT 1
-);
-CREATE TABLE giveaway_events (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  giveaway_id INTEGER NOT NULL,
-  event_type TEXT NOT NULL,
-  actor_id TEXT NOT NULL DEFAULT '',
-  details_json TEXT NOT NULL DEFAULT '{}',
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE TABLE chat_messages (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  giveaway_id INTEGER NOT NULL,
-  sender_id TEXT NOT NULL,
-  sender_name TEXT NOT NULL DEFAULT '',
-  message TEXT NOT NULL,
-  thread_user_id TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE TABLE notification_outbox (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  event_key TEXT NOT NULL UNIQUE,
-  user_id TEXT NOT NULL,
-  message TEXT NOT NULL,
-  format TEXT NOT NULL DEFAULT 'html',
-  status TEXT NOT NULL DEFAULT 'pending',
-  attempts INTEGER NOT NULL DEFAULT 0,
-  next_attempt_at INTEGER NOT NULL DEFAULT 0,
-  last_error TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  sent_at TEXT
-);
-CREATE TABLE channels (
-  chat_id INTEGER PRIMARY KEY,
-  owner_user_id TEXT NOT NULL,
-  title TEXT NOT NULL DEFAULT '',
-  link TEXT NOT NULL DEFAULT '',
-  normalized_link TEXT NOT NULL DEFAULT '',
-  is_channel INTEGER NOT NULL DEFAULT 1,
-  bot_is_admin INTEGER NOT NULL DEFAULT 0,
-  active INTEGER NOT NULL DEFAULT 1,
-  added_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE TABLE web_sessions (
-  token_hash TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL,
-  is_admin INTEGER NOT NULL DEFAULT 0,
-  expires_at INTEGER NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE TABLE admin_login_codes (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  code_hash TEXT NOT NULL UNIQUE,
-  expires_at INTEGER NOT NULL,
-  used INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE TABLE bot_states (
-  user_id TEXT PRIMARY KEY,
-  state_json TEXT NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-CREATE UNIQUE INDEX idx_draws_one_per_giveaway ON giveaway_draws(giveaway_id);
-`);
+initializeDatabase(db);
+createPromotions(db);
 
 db.prepare('INSERT INTO users(max_user_id,first_name) VALUES(?,?)').run('100','Organizer');
 db.prepare('INSERT INTO users(max_user_id,first_name) VALUES(?,?)').run('200','Participant');
