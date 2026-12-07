@@ -2450,6 +2450,7 @@ window.loadAdminAdvertising=async function(){
   btn(p,'Добавить оплаченный расход',()=>window.openAdminWindow('Учёт расходов','loadOwnerExpense'));
   btn(p,'История операций',()=>window.openAdminWindow('История операций','loadOwnerFinanceEntries'));
   btn(p,'Тарифы и платные услуги',()=>window.openAdminWindow('Тарифы и платные услуги','loadOwnerTariffs'));
+  btn(p,'Тестовые платежи',()=>window.openAdminWindow('Тестовые платежи','loadOwnerPaymentSandbox'));
   }catch(e){p.textContent='Ошибка: '+e.message;}
  };
  window.loadOwnerExpense=async function(){
@@ -2825,4 +2826,43 @@ window.loadAdminAdvertising=async function(){
  }
  window.rgOpenPrizeGrowth=()=>render(window.openProfileWindow('Приз растёт','prize_growth'),false);
  window.loadOwnerPrizeGrowth=()=>render(document.getElementById('adminWindowContent'),true);
+})();
+
+(function(){
+ const add=(p,t,tag='p')=>{const el=document.createElement(tag);el.textContent=t;p.append(el);return el;};
+ const money=v=>(Number(v)/100).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽';
+ const key=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+ const req=async(url,body)=>{const r=await fetch(url,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Ошибка тестового заказа');return d;};
+ const btn=(p,t,fn)=>{const b=add(p,t,'button');b.type='button';b.className='secondary';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){showNotice(e.message);}finally{b.disabled=false;}};return b;};
+ window.loadOwnerPaymentSandbox=async function(before){
+  const p=document.getElementById('adminWindowContent');if(!p)return;
+  const panel=document.createElement('div');p.replaceChildren(panel);panel.textContent='Загрузка…';
+  const current=()=>panel.isConnected&&p.dataset.loader==='loadOwnerPaymentSandbox';
+  try{
+   const d=await req('/api/admin/payment-sandbox'+(before?'?before='+Number(before):''));if(!current())return;panel.replaceChildren();
+   add(panel,'Только тестовый контур','h3');add(panel,'Провайдер не подключён. Деньги не списываются, доходы и реальные услуги не начисляются. Срок тестового заказа — 30 минут.');
+   const form=add(panel,'','div');form.className='admin-item';add(form,'Создать тестовый заказ','h4');
+   const label=add(form,'Черновик платного тарифа','label'),select=document.createElement('select');label.append(select);
+   for(const t of d.tariffs){const opt=add(select,t.title+' · '+money(t.price_kopecks),'option');opt.value=String(t.id);}
+   let requestKey=key();select.onchange=()=>{requestKey=key();};
+   const create=btn(form,'Создать тестовый заказ',async()=>{
+    const t=d.tariffs.find(t=>String(t.id)===select.value);if(!t)throw Error('Нет платного тарифа');
+    if(!confirm('Создать тестовый заказ на '+money(t.price_kopecks)+'? Реальной оплаты не будет.'))return;
+    select.disabled=true;try{await req('/api/admin/payment-sandbox/orders',{tariff_id:t.id,expected_amount_kopecks:t.price_kopecks,request_key:requestKey,confirmed:true});if(current())await window.loadOwnerPaymentSandbox();}finally{select.disabled=false;}
+   });create.disabled=!d.tariffs.length;
+   const labels={pending:'Ожидает тестового результата',simulated_paid:'Оплата смоделирована',cancelled:'Отменён',expired:'Срок истёк'};
+   for(const o of d.rows){
+    const c=add(panel,'','div');c.className='admin-item';add(c,'№ '+o.id+' · '+o.title,'h4');add(c,money(o.amount_kopecks)+' · '+labels[o.status]);add(c,'Действителен до: '+new Date(o.expires_ms).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК');
+    if(o.simulated_fulfillment)add(c,'Тестовая выдача зафиксирована один раз. Реальный доступ не изменён.');
+    if(o.status==='pending'){
+     const reference=key();
+     const settle=async status=>{if(!confirm(status==='simulated_paid'?'Смоделировать успешную оплату? Деньги не поступят.':'Отменить тестовый заказ?'))return;
+      await req('/api/admin/payment-sandbox/orders/'+o.id+'/result',{status,reference,amount_kopecks:o.amount_kopecks,currency:'RUB',confirmed:true});if(current())await window.loadOwnerPaymentSandbox(before);};
+     btn(c,'Смоделировать оплату',()=>settle('simulated_paid'));btn(c,'Отменить заказ',()=>settle('cancelled'));
+    }
+   }
+   if(!d.rows.length)add(panel,'Тестовых заказов пока нет.');
+   btn(panel,'Обновить',()=>window.loadOwnerPaymentSandbox(before));if(before)btn(panel,'К началу',()=>window.loadOwnerPaymentSandbox());if(d.next)btn(panel,'Следующая страница',()=>window.loadOwnerPaymentSandbox(d.next));
+  }catch(e){if(current())panel.textContent=e.message;}
+ };
 })();

@@ -13,6 +13,7 @@ import { createPromotions } from '../promotions.js';
 import { createNotificationQueue } from '../notification-queue.js';
 import { queueDrawNotifications } from '../giveaway-notifications.js';
 import { createFinance } from '../finance.js';
+import { createPaymentSandbox } from '../payment-sandbox.js';
 import { createOrganizerAccess } from '../organizer-access.js';
 import { createMaintenance } from '../maintenance.js';
 import { validMaxId, confirmedChannelOwner } from '../channel-ownership.js';
@@ -2449,6 +2450,20 @@ app.get('/api/organizer/ranking',(req,res)=>{
 const finance=createFinance(db);
 const organizerAccess=createOrganizerAccess(db);
 const financeError=(res,e)=>res.status(e.status||500).json({error:e.status?e.message:'Ошибка финансовой операции'});
+const paymentSandbox=createPaymentSandbox(db);
+app.get('/api/admin/payment-sandbox',(req,res)=>{
+ if(!requireAdmin(req,res))return;
+ try{res.json(paymentSandbox.list(req.query.before===undefined?undefined:Number(req.query.before)));}catch(e){financeError(res,e);}
+});
+app.post('/api/admin/payment-sandbox/orders',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ try{const r=db.transaction(()=>{const r=paymentSandbox.create(req.body||{},a.userId);if(!r.duplicate)moderators.audit(a.userId,String(r.order.id),'payment_test_order');return r;}).immediate();res.json(r);}catch(e){financeError(res,e);}
+});
+app.post('/api/admin/payment-sandbox/orders/:id/result',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ try{const r=db.transaction(()=>{const r=paymentSandbox.settle(Number(req.params.id),req.body||{},a.userId);if(!r.duplicate)moderators.audit(a.userId,String(r.order.id),'payment_test_'+r.order.status);return r;}).immediate();res.json(r);}catch(e){financeError(res,e);}
+});
+
 app.get('/api/admin/finance',(req,res)=>{
  if(!requireAdmin(req,res))return;
  res.setHeader('Cache-Control','no-store');
