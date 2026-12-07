@@ -20,7 +20,7 @@ async function loadCatalog(reset=true){
   if(catalogLoading&&!reset)return;
   const seq=++catalogRequestSeq;
   catalogLoading=true;
-  if(reset){allGiveaways=[];catalogHasMore=false;if(!c.children.length)renderCatalogPlaceholder();c.classList.add('rg-catalog-loading');}
+  if(reset){allGiveaways=[];catalogHasMore=false;promotionGeneration++;promotionObserver?.disconnect();promotionObserver=null;c.querySelector('.rg-promoted-giveaway')?.remove();if(!c.children.length)renderCatalogPlaceholder();c.classList.add('rg-catalog-loading');}
   const offset=reset?0:allGiveaways.length;
   const qs=new URLSearchParams({sort:currentSort,q:currentQuery,limit:String(CATALOG_PAGE_SIZE),offset:String(offset)});
   try{
@@ -47,13 +47,13 @@ function ensureHotContestStyles(){
 
 function renderCatalog(items){
   const c=document.getElementById('catalog');if(!c)return;
-  if(!items.length){c.innerHTML='<div class="empty">Розыгрыши пока не найдены</div>';window.rgRefreshCatalogAd?.();return;}
+  if(!items.length){c.innerHTML='<div class="empty">Розыгрыши пока не найдены</div>';window.rgRefreshCatalogAd?.();window.rgRefreshGiveawayPromotion?.();return;}
   c.innerHTML='';
   items.forEach(g=>{
     const ended=!!g.ended&&g.status==='active';
     const isHot=false;
     const el=document.createElement('article');el.className='card'+(isHot?' rg-hot-contest':'');
-    const image=g.image_url?'<img src="'+escapeHtml(g.image_url)+'" alt="Приз" loading="lazy" onerror="this.remove();this.parentElement.classList.add(\'no-image\');this.parentElement.textContent=\'🎁\'">':'🎁';
+    const image=g.image_url?'<img '+rgPrizeImageAttributes(g.image_url)+' alt="Приз" loading="lazy" onerror="rgPrizeImageFallback(this)">':'🎁';
     const badge=ended?'ОЖИДАЕТ ИТОГОВ':currentSort==='popular'?'ПОПУЛЯРНЫЙ':currentSort==='soon'?'РОЗЫГРЫШ ПОДХОДИТ К КОНЦУ':currentSort==='completed'?'РОЗЫГРЫШ ЗАВЕРШЕН':'НОВЫЙ';
     const hot=ended?' soon':currentSort==='new'?' new-blue':currentSort==='popular'?' active-green':currentSort==='soon'?' soon':currentSort==='completed'?' finished':'';
     const action=currentSort==='completed'?'ИНФОРМАЦИЯ':ended?'ИТОГИ СКОРО':'УЧАСТВОВАТЬ';
@@ -67,9 +67,39 @@ function renderCatalog(items){
     more.type='button';more.className='create-btn secondary catalog-more';more.textContent='ПОКАЗАТЬ ЕЩЁ';
     more.onclick=()=>loadCatalog(false);c.appendChild(more);
   }
+  rgHydratePrizeImages(c);
   window.rgRefreshCatalogAd?.();
+  window.rgRefreshGiveawayPromotion?.();
 }
 
+// Private prize-image URLs need the authenticated fetch wrapper, not a bare img request.
+const prizeImagePending=new Set();
+let prizeImageObserver=null;
+function rgPrizeImageAttributes(url){
+ const value=String(url||'');
+ return /^\/api\/giveaways\/[1-9]\d*\/image$/.test(value)?'data-rg-prize-image="'+escapeHtml(value)+'"':'src="'+escapeHtml(value)+'"';
+}
+function rgPrizeImageFallback(img){
+ if(!img?.isConnected)return;
+ if(img.parentElement?.classList.contains('photo')){const p=img.parentElement;p.classList.add('no-image');p.textContent='🎁';}
+ else{const replacement=document.createElement('div');replacement.className=img.className+' empty-photo';replacement.textContent='🎁';img.replaceWith(replacement);}
+}
+async function rgLoadPrizeImage(img){
+ if(!img.isConnected)return;
+ const url=img.dataset.rgPrizeImage;
+ try{
+  if(!/^\/api\/giveaways\/[1-9]\d*\/image$/.test(url||''))throw Error();
+  const r=await fetch(url,{cache:'no-store'});if(!r.ok)throw Error();
+  const blob=await r.blob();if(!['image/jpeg','image/png','image/webp'].includes(blob.type)||!blob.size||blob.size>2621440)throw Error();
+  const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob);});
+  if(img.isConnected&&img.dataset.rgPrizeImage===url)img.src=data;
+ }catch{rgPrizeImageFallback(img);}
+}
+function rgHydratePrizeImages(scope){
+ for(const img of prizeImagePending){if(!img.isConnected){prizeImageObserver?.unobserve(img);prizeImagePending.delete(img);}}
+ if('IntersectionObserver' in window&&!prizeImageObserver)prizeImageObserver=new IntersectionObserver(entries=>{for(const e of entries){if(e.isIntersecting){prizeImageObserver.unobserve(e.target);prizeImagePending.delete(e.target);void rgLoadPrizeImage(e.target);}}},{rootMargin:'160px'});
+ for(const img of scope.querySelectorAll('img[data-rg-prize-image]:not([data-rg-image-started])')){img.dataset.rgImageStarted='1';if(prizeImageObserver){prizeImagePending.add(img);prizeImageObserver.observe(img);}else void rgLoadPrizeImage(img);}
+}
 function escapeHtml(v){return String(v).replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[s]));}
 window.setSort=s=>{currentSort=['new','popular','soon','completed'].includes(String(s))?String(s):'new';loadCatalog(true);};
 window.loadMoreCatalog=()=>loadCatalog(false);
@@ -114,4 +144,28 @@ window.rgRefreshCatalogAd=async function(){
     n.onclick=async()=>{if(clicking||!current())return;clicking=true;try{if(!await view()||!current())throw Error('Размещение недоступно');const r=await fetch('/api/advertising/'+ad.id+'/click',{method:'POST',cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error||'Реклама недоступна');const u=new URL(d.url);if(u.protocol!=='https:'||u.username||u.password)throw Error('Недопустимая ссылка');if(window.WebApp?.openLink)window.WebApp.openLink(u.href);else window.location.assign(u.href);}catch(e){if(typeof showNotice==='function')showNotice(e.message);}finally{clicking=false;}};
     cards[1].after(n);img.src=ad.image;
   }catch{}
+};
+
+
+let promotionGeneration=0,promotionObserver=null;
+window.rgRefreshGiveawayPromotion=async function(){
+ const root=document.getElementById('catalog');if(!root)return;
+ const generation=++promotionGeneration;promotionObserver?.disconnect();promotionObserver=null;root.querySelector('.rg-promoted-giveaway')?.remove();
+ if(currentSort!=='new'||currentQuery||!root.querySelector('article.card'))return;
+ try{
+  await window.rgAuthReady;if(!window.RG_AUTH_TOKEN||generation!==promotionGeneration)return;
+  const r=await fetch('/api/giveaway-promotion',{cache:'no-store'});if(!r.ok||generation!==promotionGeneration)return;
+  const {promotion:p}=await r.json();if(!p||generation!==promotionGeneration||currentSort!=='new'||currentQuery||!root.querySelector('article.card'))return;
+  const gid=Number(p.giveaway?.id);if(!Number.isSafeInteger(gid)||gid<1)return;
+  const n=document.createElement('button');n.type='button';n.className='rg-promoted-giveaway';n.setAttribute('aria-label','Реклама: '+p.giveaway.title);
+  const add=(t,cls)=>{const s=document.createElement('span');s.className=cls;s.textContent=t;n.append(s);};
+  add('📣 Продвижение розыгрыша','rg-promoted-label');add(p.giveaway.title,'rg-promoted-title');add('🎁 '+p.giveaway.prize,'rg-promoted-prize');add('Открыть розыгрыш ›','rg-promoted-action');add('Реклама · '+p.advertiser+' · ERID: '+p.erid,'rg-catalog-ad-label');
+  const current=()=>generation===promotionGeneration&&n.isConnected;
+  const visible=()=>{const b=n.getBoundingClientRect(),c=root.getBoundingClientRect();return current()&&!document.hidden&&document.getElementById('homeView')?.classList.contains('active')&&b.height>0&&Math.max(0,Math.min(b.bottom,c.bottom,innerHeight)-Math.max(b.top,c.top,0))>=b.height*.5;};
+  let viewed=false,pending=null,clicking=false;
+  const view=()=>{if(!visible())return Promise.resolve(false);if(viewed)return Promise.resolve(true);if(pending)return pending;pending=fetch('/api/giveaway-promotion/'+p.id+'/view',{method:'POST',cache:'no-store'}).then(r=>{viewed=r.ok;return viewed;}).catch(()=>false).finally(()=>{pending=null;});return pending;};
+  root.prepend(n);
+  if('IntersectionObserver' in window){promotionObserver=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting&&e.intersectionRatio>=.5))void view();},{root,threshold:[.5]});promotionObserver.observe(n);}else void view();
+  n.onclick=async()=>{if(clicking||!current())return;clicking=true;try{if(!await view()||!current())throw Error('Продвижение недоступно');const r=await fetch('/api/giveaway-promotion/'+p.id+'/click',{method:'POST',cache:'no-store'});if(!r.ok)throw Error('Продвижение недоступно');if(current())openContestPage(gid);}catch(e){if(typeof showNotice==='function')showNotice(e.message);}finally{clicking=false;}};
+ }catch{}
 };

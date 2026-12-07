@@ -8,6 +8,7 @@ import dotenv from 'dotenv';
 import { initializeDatabase } from '../db-schema.js';
 import { createModerators, RIGHTS } from '../moderator-rights.js';
 import { createAds } from '../advertising.js';
+import { createGiveawayPromotion } from '../giveaway-promotion.js';
 import { createPromotions } from '../promotions.js';
 import { createNotificationQueue } from '../notification-queue.js';
 import { createFinance } from '../finance.js';
@@ -2256,6 +2257,40 @@ app.post('/api/advertising/:id/click',(req,res)=>{
  const a=adAudience(req,res);if(!a)return;const id=Number(req.params.id),r=ads.read(id);
  if(!r||!ads.record(id,a.viewer,'click',a.region))return res.status(404).json({error:'Размещение недоступно'});
  res.json({url:r.target_url});
+});
+
+
+// Separate single-slot promotion; free owner-test access, no charge or draw changes.
+const giveawayPromotion=createGiveawayPromotion(db,{isEligible:g=>g.status==='active'&&publicReadyGiveaway(g),endMs:g=>parseLocalEnd(g.end_date,g.end_time,MSK_OFFSET_MINUTES)});
+const promotionError=(res,e)=>res.status(e.status||500).json({error:e.status?e.message:'Ошибка продвижения'});
+app.get('/api/admin/giveaway-promotion',(req,res)=>{
+ if(!requireAdmin(req,res))return;
+ res.setHeader('Cache-Control','no-store');
+ const candidates=db.prepare(`SELECT g.id,g.title,g.end_date,g.end_time FROM giveaways g WHERE (${PUBLIC_GIVEAWAY_SQL}) AND g.status='active' ORDER BY g.id DESC LIMIT 200`).all().filter(g=>parseLocalEnd(g.end_date,g.end_time,MSK_OFFSET_MINUTES)>Date.now());
+ res.json({rows:giveawayPromotion.list(),candidates,payments_connected:false,now_ms:Date.now(),paused:!!maintenance.active('ads')});
+});
+app.post('/api/admin/giveaway-promotion',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ try{const r=db.transaction(()=>{const r=giveawayPromotion.schedule(req.body||{},a.userId);if(!r.duplicate)moderators.audit(a.userId,String(r.id),'giveaway_promotion_schedule');return r;}).immediate();res.status(r.duplicate?200:201).json(r);}catch(e){promotionError(res,e);}
+});
+app.post('/api/admin/giveaway-promotion/:id/cancel',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ if(req.body?.confirmed!==true)return res.status(400).json({error:'Подтвердите остановку'});
+ try{db.transaction(()=>{giveawayPromotion.cancel(Number(req.params.id),req.body.reason);moderators.audit(a.userId,String(req.params.id),'giveaway_promotion_cancel');}).immediate();res.json({success:true});}catch(e){promotionError(res,e);}
+});
+app.get('/api/giveaway-promotion',(req,res)=>{
+ const a=adAudience(req,res);if(!a)return;res.setHeader('Cache-Control','no-store');
+ if(maintenance.active('ads'))return res.json({promotion:null});
+ const r=giveawayPromotion.pick();if(!r)return res.json({promotion:null});
+ const g=db.prepare('SELECT id,title,prize,end_date,end_time FROM giveaways WHERE id=?').get(r.giveaway_id);
+ res.json({promotion:{id:r.id,giveaway:g,advertiser:r.advertiser,erid:r.erid}});
+});
+app.post('/api/giveaway-promotion/:id/:kind',(req,res)=>{
+ const a=adAudience(req,res);if(!a)return;
+ if(maintenance.active('ads'))return res.status(503).json({error:'Рекламные показы приостановлены'});
+ const id=Number(req.params.id),kind=req.params.kind;
+ if(!Number.isSafeInteger(id)||id<1||!['view','click'].includes(kind)||!giveawayPromotion.record(id,a.viewer,kind))return res.status(404).json({error:'Продвижение недоступно'});
+ res.json({success:true});
 });
 
 // Read-only owner directories; fixed queries, no arbitrary SQL.

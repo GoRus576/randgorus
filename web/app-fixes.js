@@ -2263,9 +2263,10 @@ window.loadAdminAdvertising=async function(){
  try{
  const rows=await window.adminFetch('/api/admin/advertising');if(box.dataset.loader!=='loadAdminAdvertising')return;box.replaceChildren();
  add(box,'Главная Mini App и Каталог — рабочие рекламные места. Остальные площадки — черновики. Оплата не подключена.');
+ btn(box,'📣 Продвижение розыгрышей',()=>window.openAdminWindow('Продвижение розыгрышей','loadOwnerGiveawayPromotion'));
  const form=add(box,'','form');form.className='admin-item';add(form,'Новое размещение','h4');
  for(const [k,t,type] of [['title','Название','text'],['price','Стоимость, ₽','number'],['starts_at','Начало (МСК)','date'],['ends_at','Окончание (МСК)','date'],['region','Регион (пусто — все)','text'],['target_url','HTTPS-ссылка','url']]){const i=field(form,k,t,type);i.required=['title','price','starts_at','ends_at'].includes(k);if(k==='price'){i.min='0';i.step='0.01';i.value='0';}}
- const label=add(form,'Рекламное место','label'),select=document.createElement('select');select.name='placement';for(const [k,v] of Object.entries(places)){const o=add(select,v,'option');o.value=k;}label.append(select);
+ const label=add(form,'Рекламное место','label'),select=document.createElement('select');select.name='placement';for(const [k,v] of Object.entries(places)){if(k==='promotion')continue;const o=add(select,v,'option');o.value=k;}label.append(select);
  const submit=add(form,'Создать размещение','button');submit.type='submit';submit.className='create-btn';
  form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{const d=Object.fromEntries(new FormData(form));d.price_kopecks=Math.round(Number(d.price)*100);await post('/api/admin/advertising',d);await window.loadAdminAdvertising();}catch(e){alert(e.message);submit.disabled=false;}};
  const today=new Date(Date.now()+10800000).toISOString().slice(0,10);
@@ -2290,6 +2291,7 @@ window.loadAdminAdvertising=async function(){
  let original=null,observer=null,seq=0;
  window.rgRefreshCommercialBanner=async function(){
   window.rgRefreshCatalogAd?.();
+  window.rgRefreshGiveawayPromotion?.();
   const n=document.getElementById('rgCommercialBanner');if(!n)return;
   if(!original)original=n.innerHTML;
   const generation=++seq;observer?.disconnect();n.onclick=null;n.removeAttribute('role');n.removeAttribute('tabindex');n.onkeydown=null;n.innerHTML=original;
@@ -2539,6 +2541,35 @@ window.loadAdminAdvertising=async function(){
   add(p,'Выбрано: '+labels[status],'h4');
   if(!rows.length)add(p,'Нет записей.');
   for(const r of rows){const c=add(p,'','div');c.className='admin-item';add(c,'№ '+r.id+' · MAX ID '+r.user_id,'b');add(c,r.created_at+' UTC · попыток: '+r.attempts);if(r.last_error)add(c,r.last_error);if(status==='failed'&&r.attempts<20)btn(c,'Повторить после отказа',async()=>{if(confirm('Вернуть уведомление в очередь?')){await post('/api/admin/notifications/'+r.id+'/retry',{});await window.loadOwnerNotificationQueue(status);}});if(status==='uncertain')btn(c,'Закрыть без повторной отправки',async()=>{if(confirm('Закрыть запись? Доставка останется неподтверждённой.')){await post('/api/admin/notifications/'+r.id+'/dismiss',{confirmed:true});await window.loadOwnerNotificationQueue(status);}});}
+  }catch(e){p.textContent='Ошибка: '+e.message;}
+ };
+})();
+
+
+(function(){
+ const root=()=>document.getElementById('adminWindowContent');
+ const add=(p,t,tag='p')=>{const n=document.createElement(tag);n.textContent=t;p.append(n);return n;};
+ const field=(p,t,type,value='')=>{const l=add(p,t,'label'),i=document.createElement('input');i.type=type;i.value=value;l.append(i);return i;};
+ const post=(path,data)=>window.adminFetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+ const btn=(p,t,fn)=>{const b=add(p,t,'button');b.type='button';b.className='create-btn';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){alert(e.message);}finally{b.disabled=false;}};return b;};
+ const fmt=t=>new Date(t).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК';
+ const local=t=>new Date(t+10800000).toISOString().slice(0,16);
+ window.loadOwnerGiveawayPromotion=async function(){
+  const p=root();try{const d=await window.adminFetch('/api/admin/giveaway-promotion');if(p.dataset.loader!=='loadOwnerGiveawayPromotion')return;p.replaceChildren();
+  add(p,'Продвижение розыгрышей','h3');add(p,'Отдельное рекламное место перед обычным каталогом. Один розыгрыш на период. Тестовое управление владельцем — без оплаты. Номерки, условия и итоги не меняются.');
+  if(d.paused)add(p,'Рекламные показы приостановлены техническими работами.');
+  if(d.candidates.length){
+   const f=add(p,'','div');f.className='admin-item';add(f,'Запланировать продвижение','h4');
+   const label=add(f,'Действующий розыгрыш','label'),select=document.createElement('select');for(const r of d.candidates){const o=add(select,r.title+' · №'+r.id,'option');o.value=r.id;}label.append(select);
+   const start=field(f,'Начало (МСК)','datetime-local',local(d.now_ms)),end=field(f,'Окончание (МСК)','datetime-local');
+   const setEnd=()=>{const g=d.candidates.find(r=>String(r.id)===select.value);const limit=Date.parse(g.end_date+'T'+g.end_time+':00+03:00');end.value=local(Math.min(d.now_ms+86400000,limit));};select.onchange=setEnd;setEnd();
+   const advertiser=field(f,'Рекламодатель','text'),erid=field(f,'ERID','text');
+   const key=crypto.randomUUID?.()||Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');
+   btn(f,'Запланировать показ',async()=>{const a=Date.parse(start.value+'+03:00'),b=Date.parse(end.value+'+03:00');if(!Number.isFinite(a)||!Number.isFinite(b)||b<=a||!advertiser.value.trim()||!erid.value.trim())throw Error('Заполните сроки и маркировку');if(!confirm('Подтвердить показ с '+fmt(a)+' до '+fmt(b)+'? Оплата не списывается.'))return;await post('/api/admin/giveaway-promotion',{giveaway_id:Number(select.value),starts_ms:a,ends_ms:b,advertiser:advertiser.value,erid:erid.value,request_key:key,confirmed:true});await window.loadOwnerGiveawayPromotion();window.rgRefreshGiveawayPromotion?.();});
+  }else add(p,'Нет действующих опубликованных розыгрышей, доступных для продвижения.');
+  add(p,'История размещений','h4');
+  for(const r of d.rows){const c=add(p,'','div');c.className='admin-item';add(c,(r.giveaway_title||'Розыгрыш')+' · №'+r.giveaway_id,'h4');add(c,fmt(r.starts_ms)+' — '+fmt(r.ends_ms));add(c,r.cancelled_ms?'Остановлено':r.ends_ms<=d.now_ms?'Завершено':r.starts_ms>d.now_ms?'Запланировано':r.active&&!d.paused?'Показ разрешён':'Не показывается');add(c,'Реклама · '+r.advertiser+' · ERID: '+r.erid);add(c,'Уникальные показы по дням: '+r.views+' · Переходы: '+r.clicks);if(!r.cancelled_ms&&r.ends_ms>d.now_ms)btn(c,'Остановить',async()=>{const reason=prompt('Причина остановки');if(!reason||!confirm('Остановить продвижение?'))return;await post('/api/admin/giveaway-promotion/'+r.id+'/cancel',{reason,confirmed:true});await window.loadOwnerGiveawayPromotion();window.rgRefreshGiveawayPromotion?.();});}
+  if(!d.rows.length)add(p,'Размещений пока нет.');
   }catch(e){p.textContent='Ошибка: '+e.message;}
  };
 })();

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import Database from 'better-sqlite3';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -123,14 +124,55 @@ try{
  await call('/api/advertising/'+catalog.id+'/view',404,owner,{});
  await call('/api/admin/advertising/'+catalog.id+'/enabled',200,owner,{enabled:true});
 
+ // Synthetic fixture in this test's own database only. No external publication or real giveaway.
+ const fixture=new Database(path.join(work,'qa.db'));
+ let gid;
+ try{
+  gid=Number(fixture.prepare(`INSERT INTO giveaways(title,description,prize,end_date,end_time,winners_count,status,delivery_type,organizer_id,winner_mode,timezone_offset,channel_url,channel_chat_id)
+   VALUES('QA promotion fixture','QA terms','QA prize','2099-01-01','12:00',1,'pending','Доставка','100','auto',180,'https://max.ru/qa-only',123)`).run().lastInsertRowid);
+  fixture.prepare("UPDATE giveaways SET image_url=?,image_path=?,image_mime='image/jpeg',image_ai_version='manual-crop-v1',image_ai_processed_at=datetime('now') WHERE id=?").run('/api/giveaways/'+gid+'/image',gid+'.jpg',gid);
+ }finally{fixture.close();}
+ const now=Date.now(),body={giveaway_id:gid,starts_ms:now-1000,ends_ms:now+3600000,advertiser:'QA only',erid:'QA_only',request_key:'qa-promotion-request-001',confirmed:true};
+ await call('/api/admin/giveaway-promotion',401);
+ await call('/api/admin/giveaway-promotion',403,manager);
+ await call('/api/admin/giveaway-promotion',403,manager,body);
+ assert.equal((await call('/api/giveaway-promotion',200,owner)).promotion,null);
+ await call('/api/admin/giveaway-promotion',409,owner,body);
+ const activateFixture=new Database(path.join(work,'qa.db'));
+ try{activateFixture.prepare("UPDATE giveaways SET status='active' WHERE id=?").run(gid);}finally{activateFixture.close();}
+ const candidate=(await call('/api/admin/giveaway-promotion',200,owner)).candidates.find(r=>r.id===gid);assert.ok(candidate);
+ await call('/api/admin/giveaway-promotion',400,owner,{...body,confirmed:false});
+ await call('/api/admin/giveaway-promotion',400,owner,{...body,erid:''});
+ const organicBefore=await call('/api/giveaways',200,owner);
+ const promo=await call('/api/admin/giveaway-promotion',201,owner,body);
+ assert.equal((await call('/api/admin/giveaway-promotion',200,owner,body)).duplicate,true);
+ await call('/api/admin/giveaway-promotion',409,owner,{...body,request_key:'qa-promotion-request-002'});
+ await call('/api/giveaway-promotion',401);
+ const promoted=(await call('/api/giveaway-promotion',200,owner)).promotion;
+ assert.equal(promoted.giveaway.id,gid);assert.equal(promoted.erid,'QA_only');assert.deepEqual(Object.keys(promoted.giveaway).sort(),['end_date','end_time','id','prize','title']);
+ assert.deepEqual(await call('/api/giveaways',200,owner),organicBefore);
+ await call('/api/giveaway-promotion/'+promo.id+'/click',404,owner,{});
+ await call('/api/giveaway-promotion/'+promo.id+'/view',200,owner,{});
+ await call('/api/giveaway-promotion/'+promo.id+'/view',200,owner,{});
+ await call('/api/giveaway-promotion/'+promo.id+'/click',200,owner,{});
+ await call('/api/giveaway-promotion/'+promo.id+'/click',200,owner,{});
+ const stats=(await call('/api/admin/giveaway-promotion',200,owner)).rows.find(r=>r.id===promo.id);assert.equal(stats.views,1);assert.equal(stats.clicks,1);
  const start=Math.floor(Date.now()/1000)*1000-1000;
  const window=await call('/api/admin/maintenance',201,owner,{feature:'ads',reason:'QA',starts_ms:start,ends_ms:start+60000,confirmed:true});
  assert.equal((await call('/api/maintenance/status',200,owner)).active[0].feature,'ads');
  assert.equal((await call('/api/advertising/home',200,owner)).ad,null);
  assert.equal((await call('/api/advertising/catalog',200,owner)).ad,null);
  await call('/api/advertising/'+catalog.id+'/view',503,owner,{});
+ assert.equal((await call('/api/giveaway-promotion',200,owner)).promotion,null);
+ await call('/api/giveaway-promotion/'+promo.id+'/view',503,owner,{});
  await call('/api/admin/maintenance/'+window.id+'/cancel',200,owner,{confirmed:true});
  assert.equal((await call('/api/maintenance/status',200,owner)).active.length,0);
+ assert.equal((await call('/api/giveaway-promotion',200,owner)).promotion.id,promo.id);
+ await call('/api/admin/giveaway-promotion/'+promo.id+'/cancel',400,owner,{reason:'QA',confirmed:false});
+ await call('/api/admin/giveaway-promotion/'+promo.id+'/cancel',200,owner,{reason:'QA',confirmed:true});
+ assert.equal((await call('/api/giveaway-promotion',200,owner)).promotion,null);
+ await call('/api/giveaway-promotion/'+promo.id+'/view',404,owner,{});
+
  assert.equal((await call('/api/advertising/catalog',200,owner)).ad.id,catalog.id);
  await call('/api/admin/advertising/'+catalog.id+'/archive',200,owner,{});
  assert.equal((await call('/api/advertising/catalog',200,owner)).ad,null);
