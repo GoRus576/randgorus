@@ -160,6 +160,17 @@ try{
  await call('/api/admin/payment-sandbox',401);
  await call('/api/admin/payment-sandbox',403,manager);
  const testTariff=(await call('/api/admin/finance/tariffs',200,owner,{title:'Аналитика Старт',kind:'organizer',description:'Synthetic',price_kopecks:4900,duration_days:7})).id;
+ await call('/api/buyer/overview',401);
+ const buyer=await call('/api/buyer/overview',200,owner);
+ assert.equal(buyer.sales_enabled,false);assert.equal(buyer.payments_connected,false);assert.equal(buyer.renewal_enabled,false);assert.equal(buyer.free_basic,true);assert.equal(buyer.order_history_available,false);
+ assert.deepEqual(buyer.tariffs,[{title:'Аналитика Старт',kind:'organizer',price_kopecks:4900,service:'analytics_start',units:1,duration_days:7}]);
+ assert.deepEqual(buyer.access,[]);
+ await call('/api/buyer/overview?user_id=100',403,manager);
+ const duplicateTariff=(await call('/api/admin/finance/tariffs',200,owner,{title:'Аналитика Старт',kind:'organizer',description:'QA duplicate',price_kopecks:5000,duration_days:7})).id;
+ assert.deepEqual((await call('/api/buyer/overview',200,owner)).tariffs,[]);
+ await call('/api/admin/finance/tariffs/'+duplicateTariff+'/archive',200,owner,{});
+ assert.deepEqual((await call('/api/buyer/overview',200,owner)).tariffs,buyer.tariffs);
+
  const orderBody={tariff_id:testTariff,expected_amount_kopecks:4900,request_key:'qa-payment-order-0001',confirmed:true};
  await call('/api/admin/payment-sandbox/orders',403,manager,orderBody);
  await call('/api/admin/payment-sandbox/orders',409,owner,{...orderBody,expected_amount_kopecks:4901});
@@ -196,6 +207,10 @@ try{
  assert.equal(slots.find(x=>x.service==='home_ad').available_now,true);
  await call('/api/admin/finance/tariffs/'+adTariff+'/archive',200,owner,{});
  assert.deepEqual((await call('/api/admin/finance',200,owner)).periods,finance.periods);
+ const afterSimulation=await call('/api/buyer/overview',200,owner);
+ assert.deepEqual(afterSimulation.access,[]);assert.equal(afterSimulation.order_history_available,false);
+ assert.ok(!JSON.stringify(afterSimulation).includes('qa-payment-result-001'));
+
  await call('/api/admin/finance/tariffs/'+testTariff+'/archive',200,owner,{});
 
  const today=new Date(Date.now()+10800000).toISOString().slice(0,10);
@@ -269,6 +284,16 @@ try{
  const grantBody={user_id:'100',tariff_id:tariffId,draw_limit:1,reason:'QA package',request_key:'qa-organizer-http-001',confirmed:true};
  await call('/api/admin/organizer-access',403,manager,grantBody);
  const grant=await call('/api/admin/organizer-access',200,owner,grantBody);
+ const ownBuyer=(await call('/api/buyer/overview',200,owner)).access;
+ assert.equal(ownBuyer.length,1);assert.equal(ownBuyer[0].id,grant.id);assert.equal(ownBuyer[0].state,'active');assert.equal(ownBuyer[0].source,'owner_test');assert.equal(ownBuyer[0].remaining_draws,1);
+ assert.ok(!('actor_id' in ownBuyer[0])&&!('reason' in ownBuyer[0])&&!('request_key' in ownBuyer[0]));
+ const foreignGrant=await call('/api/admin/organizer-access',200,owner,{...grantBody,user_id:'200',request_key:'qa-buyer-other-grant-01'});
+ assert.ok(foreignGrant.id!==grant.id);
+ assert.deepEqual((await call('/api/buyer/overview?user_id=200',200,owner)).access,ownBuyer);
+ await call('/api/admin/organizer-access/'+foreignGrant.id+'/revoke',200,owner,{reason:'QA privacy revoke',confirmed:true});
+
+ await call('/api/buyer/overview?user_id=100',403,manager);
+
  assert.equal((await call('/api/admin/organizer-access',200,owner,grantBody)).duplicate,true);
  const ownList=await call('/api/organizer/analytics/giveaways',200,owner);
  assert.deepEqual(ownList.rows.map(r=>r.id),[ownSecond,gid]);assert.equal(ownList.used_draws,0);
@@ -280,6 +305,7 @@ try{
  const usedList=await call('/api/organizer/analytics/giveaways',200,owner);assert.deepEqual(usedList.rows.map(r=>[r.id,r.analytics_available]),[[ownSecond,false],[gid,true]]);
  await call('/api/organizer/analytics',409,owner,{giveaway_id:ownSecond,days:30});
  await call('/api/admin/organizer-access/'+grant.id+'/revoke',200,owner,{reason:'QA revoke',confirmed:true});
+ assert.equal((await call('/api/buyer/overview',200,owner)).access[0].state,'revoked');
  await call('/api/organizer/analytics/giveaways',403,owner);
  await call('/api/organizer/analytics',403,owner,{giveaway_id:gid,days:7});
  const now=Date.now(),body={giveaway_id:gid,starts_ms:now-1000,ends_ms:now+3600000,advertiser:'QA only',erid:'QA_only',request_key:'qa-promotion-request-001',confirmed:true};

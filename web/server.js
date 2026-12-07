@@ -2451,6 +2451,22 @@ const finance=createFinance(db);
 const organizerAccess=createOrganizerAccess(db);
 const financeError=(res,e)=>res.status(e.status||500).json({error:e.status?e.message:'Ошибка финансовой операции'});
 const paymentSandbox=createPaymentSandbox(db);
+app.get('/api/buyer/overview',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ const t=Date.now();
+ // Customer view never reads owner-only simulation orders or the financial ledger.
+ const data=db.transaction(()=>{
+  const tariffs=paymentSandbox.catalog().map(r=>({title:r.title,kind:r.kind,price_kopecks:r.price_kopecks,service:r.service_spec.service,units:r.service_spec.units,duration_days:r.duration_days}));
+  const access=organizerAccess.summary(a.userId).map(r=>({
+   id:r.id,title:r.title,feature:r.feature,source:'owner_test',starts_ms:r.starts_ms,ends_ms:r.ends_ms,
+   draw_limit:r.draw_limit,used_draws:r.used_draws,remaining_draws:Math.max(0,r.draw_limit-r.used_draws),
+   state:r.revoked_ms!==null?'revoked':t<r.starts_ms?'scheduled':t>=r.ends_ms?'expired':'active'
+  }));
+  return {sales_enabled:false,payments_connected:false,renewal_enabled:false,prices_status:'draft',free_basic:true,tariffs,access,order_history_available:false,now_ms:t};
+ })();
+ res.setHeader('Cache-Control','no-store, private');res.json(data);
+});
+
 app.get('/api/admin/payment-sandbox',(req,res)=>{
  if(!requireAdmin(req,res))return;
  try{res.json(paymentSandbox.list(req.query.before===undefined?undefined:Number(req.query.before)));}catch(e){financeError(res,e);}

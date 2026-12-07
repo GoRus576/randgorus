@@ -147,6 +147,13 @@ export function createPaymentSandbox(db,now=()=>Date.now()){
   if(window)db.prepare('INSERT INTO rg_payment_test_windows VALUES(?,?,?,?,?)').run(...window);
   return {order:read(id),duplicate:false};
  });
+ // Only mapped, non-archived, unambiguous draft products may appear in the buyer preview.
+ const catalog=()=>{
+  const rows=db.prepare("SELECT id,title,kind,price_kopecks,duration_days FROM rg_tariff_drafts WHERE archived_at IS NULL AND price_kopecks>0 ORDER BY id").all().filter(t=>priceValid(t.price_kopecks)&&product(t));
+  const counts=new Map();
+  for(const t of rows){const k=product(t).service;counts.set(k,(counts.get(k)||0)+1);}
+  return rows.filter(t=>counts.get(product(t).service)===1).map(t=>({...t,service_spec:product(t)}));
+ };
  const list=(before=Number.MAX_SAFE_INTEGER)=>{
   if(!idValid(before))fail('Некорректная страница',400);
   const rows=db.prepare('SELECT id FROM rg_payment_test_orders WHERE id<? ORDER BY id DESC LIMIT 51').all(before);
@@ -162,5 +169,5 @@ export function createPaymentSandbox(db,now=()=>Date.now()){
   return {test_only:true,payments_connected:false,real_services_enabled:false,provider:null,slots,rows:page.map(r=>read(r.id)),next:rows.length>50?page.at(-1).id:null,
    tariffs:db.prepare("SELECT id,title,kind,price_kopecks,duration_days FROM rg_tariff_drafts WHERE archived_at IS NULL AND price_kopecks>0 ORDER BY id").all().filter(t=>priceValid(t.price_kopecks)&&product(t)).map(t=>({...t,service_spec:product(t)}))};
  };
- return {create:(...a)=>create.immediate(...a),settle:(...a)=>settle.immediate(...a),list};
+ return {create:(...a)=>create.immediate(...a),settle:(...a)=>settle.immediate(...a),list,catalog};
 }

@@ -2889,3 +2889,60 @@ window.loadAdminAdvertising=async function(){
   }catch(e){if(current())panel.textContent=e.message;}
  };
 })();
+
+(function(){
+ const add=(p,t,tag='p')=>{const el=document.createElement(tag);el.textContent=t;p.append(el);return el;};
+ const money=v=>(Number(v)/100).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
+ const date=v=>new Date(v).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК';
+ const button=(p,t,fn)=>{const b=add(p,t,'button');b.type='button';b.className='secondary';b.onclick=fn;return b;};
+ const descriptions={analytics_start:'Расширенная аналитика одного розыгрыша',analytics_pro:'Расширенная аналитика до 10 розыгрышей',extra_max_channel:'Один дополнительный канал MAX для одного розыгрыша',promotion:'Продвижение одного розыгрыша',catalog_ad:'Одно рекламное размещение в каталоге',home_ad:'Один баннер на главной'};
+ window.rgOpenBuyer=async function(section='tariffs'){
+  const p=window.openProfileWindow('Мои услуги и заказы','buyer');if(!p)return;
+  const panel=document.createElement('div');p.replaceChildren(panel);panel.textContent='Загрузка…';
+  const uid=String(window.RG_USER_ID||'');
+  const current=()=>panel.isConnected&&p.dataset.section==='buyer'&&uid===String(window.RG_USER_ID||'');
+  try{
+   const r=await fetch('/api/buyer/overview',{cache:'no-store'}),d=await r.json();if(!r.ok)throw Error(d.error||'Ошибка загрузки');
+   if(!current())return;panel.replaceChildren();
+   add(panel,'Продажи пока закрыты','h3');add(panel,'Базовые розыгрыши бесплатны. Цены и условия ниже предварительные. Оплата и платное продление пока недоступны.');
+   const tabs=add(panel,'','div');tabs.className='admin-item';
+   const content=add(panel,'','div');
+   function render(tab){
+    section=tab;content.replaceChildren();
+    for(const b of tabs.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.tab===tab));
+    if(tab==='tariffs'){
+     add(content,'Тарифы','h3');
+     for(const kind of ['organizer','advertising']){
+      add(content,kind==='organizer'?'Инструменты организаторов':'Реклама','h4');
+      const items=d.tariffs.filter(t=>t.kind===kind);
+      if(!items.length)add(content,'Тарифы готовятся.');
+      for(const t of items){
+       const c=add(content,'','div');c.className='admin-item';add(c,t.title,'h4');add(c,money(t.price_kopecks)+' · предварительная цена');add(c,descriptions[t.service]||'Условия готовятся');
+       if(t.duration_days)add(c,'Срок: '+t.duration_days+' дн.');add(c,'Покупка пока недоступна.');
+      }
+     }
+    }else if(tab==='access'){
+     add(content,'Мои услуги','h3');add(content,'Здесь отображается выданный владельцем тестовый доступ. Это не оплаченные покупки.');
+     const labels={active:'Действует',scheduled:'Запланирован',expired:'Срок истёк',revoked:'Отозван'};
+     if(!d.access.length)add(content,'У вас пока нет выданных тестовых услуг.');
+     for(const a of d.access){
+      const c=add(content,'','div');c.className='admin-item';add(c,a.title,'h4');add(c,'Тестовый доступ · '+labels[a.state]);add(c,'Период: '+date(a.starts_ms)+' — '+date(a.ends_ms));add(c,'Использовано розыгрышей: '+a.used_draws+' из '+a.draw_limit);add(c,a.state==='active'?'Доступно новых розыгрышей: '+a.remaining_draws:'Доступ не активен.');
+      if(a.state==='active'&&a.feature==='analytics')button(c,'Открыть аналитику',()=>window.rgOpenOrganizerAnalytics());
+      add(c,'Платное продление пока недоступно.');
+     }
+    }else{
+     add(content,'История заказов','h3');add(content,'Реальные заказы ещё недоступны. Тестовые операции админки здесь не отображаются.');add(content,'Оплата и возвраты не выполняются.');
+    }
+   }
+   for(const [id,title] of [['tariffs','Тарифы'],['access','Мои услуги'],['orders','История заказов']]){const b=button(tabs,title,()=>render(id));b.dataset.tab=id;}
+   render(section);button(panel,'Обновить',()=>window.rgOpenBuyer(section));
+  }catch(e){if(current())panel.textContent='Ошибка: '+e.message;}
+ };
+ const previous=window.loadProfile;
+ if(typeof previous==='function')window.loadProfile=async function(...args){
+  await previous.apply(this,args);document.getElementById('rgBuyerEntry')?.remove();
+  const anchor=document.getElementById('rgExtraChannelDraftsEntry')||document.getElementById('profileStats');
+  if(!anchor||!window.RG_AUTH_TOKEN||window.RG_APP_MODE!=='organizer')return;
+  const b=document.createElement('button');b.type='button';b.id='rgBuyerEntry';b.className='secondary';b.textContent='Мои услуги и заказы';b.onclick=()=>window.rgOpenBuyer();anchor.after(b);
+ };
+})();
