@@ -604,7 +604,98 @@ document.querySelectorAll('#catalog .photo').forEach(function(b){b.style.backgro
 <style id="create-full-style">.create-full h3{margin:20px 0 8px;font-size:15px}.create-hint,.field-note{display:block;color:var(--muted);font-size:12px;line-height:1.45;margin:4px 0 10px}.create-full select{width:100%;padding:13px;margin:6px 0;border-radius:12px;background:transparent;color:inherit;border:1px solid var(--line)}</style>
 <script>function previewGiveaway(){if(window.cropPhotoBusy){showNotice('Фото ещё готовится. Подождите несколько секунд');return}const img=String(window.cropData||'');if(!img||!/^data:image\/(webp|png|jpeg|jpg);base64,/i.test(img)){showNotice('Добавьте и обрежьте фотографию приза');return}const title=(document.getElementById('ctitle')?.value||'').trim(),prize=(document.getElementById('cprize')?.value||'').trim(),description=(document.getElementById('cdesc')?.value||'').trim(),channel=(document.getElementById('cchannel')?.value||'').trim(),date=(document.getElementById('cdate')?.value||''),time=(document.getElementById('ctime')?.value||''),winners=Number(document.getElementById('cwinners')?.value||0);if(!title)return showNotice('Укажите название розыгрыша');if(!prize)return showNotice('Укажите приз');if(!description)return showNotice('Заполните описание и условия');if(!channel)return showNotice('Выберите обязательный канал из списка');if(!date||!time)return showNotice('Укажите дату и время окончания');if(!Number.isInteger(winners)||winners<1||winners>100)return showNotice('Количество победителей: от 1 до 100');const c=document.getElementById('modalContent'),modal=document.getElementById('modal'),mode=document.querySelector('input[name="winnerMode"]:checked')?.value==='manual'?'👤 Вручную':'🤖 Автоматически';if(!c||!modal)return showNotice('Окно предварительного просмотра не найдено');c.innerHTML='<h2>👁️ Предварительный просмотр</h2><img class="modal-photo" src="'+escapeHtml(img)+'" alt="Готовое фото приза"><p>🎁 <b>'+escapeHtml(title)+'</b></p><p>🎁 Приз: '+escapeHtml(prize)+'</p><p>📢 Канал: '+escapeHtml(channel)+'</p><p>🏆 Победителей: '+winners+'</p><p>📅 Окончание: '+escapeHtml(date)+' '+escapeHtml(time)+' МСК</p><p>🎲 Выбор: '+mode+'</p><p class="field-note">Фото подготовлено из выбранного изображения.</p>';modal.classList.add('show')}</script>
 
-<style>.wizard-progress{margin:8px 0 18px}.wizard-count{text-align:center;font-size:13px;color:var(--muted);margin-bottom:8px}.wizard-dots{display:flex;gap:5px;justify-content:center}.wizard-dot{width:8px;height:8px;border-radius:50%;background:#777}.wizard-dot.active{background:#ff9500}.wizard-nav{display:flex;gap:10px;margin-top:20px}.wizard-nav button{flex:1}.wizard-step{display:none}.wizard-step.active{display:block}</style><script>(function(){function initWizard(){const box=document.querySelector('.create-wizard');if(!box||box.dataset.wizard)return;box.dataset.wizard='1';const nodes=[...box.children],steps=[];let cur=null;for(const n of nodes){if(n.tagName==='H3'){cur=document.createElement('div');cur.className='wizard-step';steps.push(cur);box.insertBefore(cur,n);cur.appendChild(n)}else if(cur&&n.tagName!=='H2'&&!n.classList.contains('create-hint'))cur.appendChild(n)}if(!steps.length)return;const progress=document.createElement('div');progress.className='wizard-progress';progress.innerHTML='<div class="wizard-count"></div><div class="wizard-dots"></div>';box.insertBefore(progress,steps[0]);const nav=document.createElement('div');nav.className='wizard-nav';nav.innerHTML='<button type="button" class="secondary" id="wizBack">← НАЗАД</button><button type="button" class="create-btn" id="wizNext">ДАЛЕЕ →</button>';box.appendChild(nav);let i=0;function render(){steps.forEach((s,x)=>s.classList.toggle('active',x===i));progress.querySelector('.wizard-count').textContent='Шаг '+(i+1)+' из '+steps.length;progress.querySelector('.wizard-dots').innerHTML=steps.map((_,x)=>'<i class="wizard-dot '+(x===i?'active':'')+'"></i>').join('');document.getElementById('wizBack').style.visibility=i?'visible':'hidden';const next=document.getElementById('wizNext');next.textContent=i===steps.length-1?'👁️ ПРОСМОТР':'ДАЛЕЕ →';}document.getElementById('wizBack').onclick=()=>{if(i){i--;render()}};document.getElementById('wizNext').onclick=()=>{if(i<steps.length-1){i++;render()}else previewGiveaway()};render()}document.addEventListener('DOMContentLoaded',initWizard);setTimeout(initWizard,500)})()</script>
+<style>.wizard-progress{margin:8px 0 18px}.wizard-count{text-align:center;font-size:13px;color:var(--muted);margin-bottom:8px}.wizard-dots{display:flex;gap:5px;justify-content:center}.wizard-dot{width:8px;height:8px;border-radius:50%;background:#777}.wizard-dot.active{background:#ff9500}.wizard-nav{display:flex;gap:10px;margin-top:20px}.wizard-nav button{flex:1}.wizard-step{display:none}.wizard-step.active{display:block}</style><script id="rg-create-wizard-v2">
+(function(){
+ function initWizard(){
+  const box=document.querySelector('#createView .create-wizard');
+  if(!box||box.dataset.wizard)return;
+  box.dataset.wizard='2';
+  const original=[...box.children],groups=[];
+  let current=null;
+  for(const n of original){
+   if(n.tagName==='H3'){current=[];groups.push(current);current.push(n);}
+   else if(current)current.push(n);
+  }
+  if(groups.length!==8)return;
+  const title=box.querySelector('h2'),hint=box.querySelector('.create-hint');
+  title.textContent='Создать розыгрыш';hint.textContent='Заполните данные и отправьте конкурс на модерацию';
+  const specs=[
+   {icon:'📝',name:'Основное',title:'Расскажите о розыгрыше',desc:'Название, приз и условия участия.',parts:[0,2]},
+   {icon:'🖼️',name:'Фото',title:'Добавьте фото приза',desc:'Выберите изображение и настройте его кадрирование.',parts:[1]},
+   {icon:'📢',name:'Канал',title:'Обязательная подписка',desc:'Выберите подключённый MAX-канал.',parts:[3]},
+   {icon:'🎁',name:'Приз',title:'Получение приза и победители',desc:'Укажите способ получения и количество победителей.',parts:[4,5]},
+   {icon:'📅',name:'Итоги',title:'Дата и способ подведения итогов',desc:'Все даты и время указываются по Москве.',parts:[6,7]},
+   {icon:'✅',name:'Проверка',title:'Проверьте данные',desc:'Убедитесь, что все условия указаны верно.',parts:[]}
+  ];
+  const labels={ctitle:'Название розыгрыша',cprize:'Приз',cdesc:'Описание и условия',cdelivery:'Способ получения',cwinners:'Количество победителей',cdate:'Дата окончания',ctime:'Время окончания (МСК)'};
+  const val=id=>String(document.getElementById(id)?.value||'').trim();
+  const selectedMode=()=>document.querySelector('input[name="winnerMode"]:checked')?.value||'auto';
+  const progress=document.createElement('div');progress.className='wizard-progress rg-wizard-progress';
+  progress.innerHTML='<div class="rg-wizard-top"><span class="wizard-count" aria-live="polite"></span><span class="rg-wizard-percent"></span></div><div class="rg-wizard-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span></span></div><div class="rg-wizard-stages"></div>';
+  box.append(progress);
+  const buttons=groups[7].filter(n=>n.tagName==='BUTTON'&&(n.getAttribute('onclick')||'').includes('Giveaway'));
+  const sections=specs.map((sp,i)=>{
+   const section=document.createElement('div');section.className='wizard-step rg-wizard-step';section.dataset.step=String(i);
+   const head=document.createElement('div');head.className='rg-wizard-heading';
+   const icon=document.createElement('span');icon.className='rg-wizard-icon';icon.textContent=sp.icon;
+   const text=document.createElement('div'),h=document.createElement('h3'),p=document.createElement('p');h.textContent=sp.title;p.textContent=sp.desc;text.append(h,p);head.append(icon,text);section.append(head);
+   for(const g of sp.parts){for(const node of groups[g]){
+    if(node.tagName==='H3'){node.remove();continue;}
+    if(buttons.includes(node))continue;
+    if(labels[node.id]){const l=document.createElement('label');l.className='rg-wizard-label';l.htmlFor=node.id;l.textContent=labels[node.id];section.append(l);}
+    section.append(node);
+   }}
+   if(i===5){const summary=document.createElement('div');summary.id='rgWizardSummary';section.append(summary,...buttons);}
+   box.append(section);return section;
+  });
+  const errors=document.createElement('div');errors.className='rg-wizard-error';errors.hidden=true;errors.setAttribute('role','alert');box.append(errors);
+  const nav=document.createElement('div');nav.className='wizard-nav rg-wizard-nav';nav.innerHTML='<button type="button" class="secondary" id="wizBack">Назад</button><button type="button" class="create-btn" id="wizNext">Далее</button>';box.append(nav);
+  const back=nav.querySelector('#wizBack'),next=nav.querySelector('#wizNext');
+  let i=0,furthest=0;
+  const stages=specs.map((sp,n)=>{const b=document.createElement('button');b.type='button';b.className='rg-wizard-stage';b.textContent=String(n+1);b.title=sp.name;b.setAttribute('aria-label',sp.name);b.onclick=()=>{if(n<=furthest&&n<i){i=n;render();}};progress.querySelector('.rg-wizard-stages').append(b);return b;});
+  function validation(n){
+   if(n===0){if(!val('ctitle'))return ['Укажите название розыгрыша','ctitle'];if(!val('cprize'))return ['Укажите приз','cprize'];if(!val('cdesc'))return ['Заполните описание и условия','cdesc'];}
+   if(n===1){if(window.cropPhotoBusy)return ['Дождитесь обработки фото'];if(!/^data:image\/(webp|png|jpeg|jpg);base64,/i.test(String(window.cropData||'')))return ['Выберите фото приза и завершите кадрирование'];}
+   if(n===2&&!val('cchannel'))return ['Выберите обязательный канал'];
+   if(n===3){if(!val('cdelivery'))return ['Укажите способ получения','cdelivery'];const w=Number(val('cwinners'));if(!Number.isInteger(w)||w<1||w>100)return ['Укажите от 1 до 100 победителей','cwinners'];}
+   if(n===4){if(!val('cdate')||!val('ctime'))return ['Укажите дату и время окончания',!val('cdate')?'cdate':'ctime'];const end=Date.parse(val('cdate')+'T'+val('ctime')+':00+03:00');if(!Number.isFinite(end)||end<=Date.now())return ['Дата окончания должна быть в будущем','cdate'];}
+   return null;
+  }
+  function showError(error){errors.textContent=error[0];errors.hidden=false;if(error[1])document.getElementById(error[1])?.focus({preventScroll:true});}
+  function summary(){
+   const root=document.getElementById('rgWizardSummary');root.replaceChildren();
+   const photo=document.createElement('img');photo.alt='Фото приза';photo.className='rg-wizard-summary-photo';if(/^data:image\//i.test(String(window.cropData||''))){photo.src=window.cropData;root.append(photo);}
+   const dl=document.createElement('dl');
+   const channel=[...document.querySelectorAll('.create-channel-option')].find(x=>x.dataset.link===val('cchannel'))?.querySelector('b')?.textContent||val('cchannel');
+   const rows=[['Название',val('ctitle'),0],['Приз',val('cprize'),0],['Условия',val('cdesc'),0],['Канал',channel,2],['Получение',document.getElementById('cdelivery')?.selectedOptions?.[0]?.textContent,3],['Победителей',val('cwinners'),3],['Окончание',val('cdate')+' · '+val('ctime')+' МСК',4],['Выбор победителя',selectedMode()==='manual'?'Вручную':'Автоматически',4]];
+   for(const [label,value,step] of rows){const row=document.createElement('div');const dt=document.createElement('dt'),dd=document.createElement('dd'),b=document.createElement('button');dt.textContent=label;dd.textContent=value||'—';b.type='button';b.className='rg-wizard-edit';b.textContent='Изменить';b.setAttribute('aria-label','Изменить: '+label);b.onclick=()=>{i=step;render();};row.append(dt,dd,b);dl.append(row);}
+   root.append(dl);
+  }
+  function render(){
+   errors.hidden=true;errors.textContent='';
+   sections.forEach((s,n)=>{s.classList.toggle('active',n===i);s.setAttribute('aria-hidden',String(n!==i));});
+   const percent=Math.round((i+1)/specs.length*100);
+   progress.querySelector('.wizard-count').textContent='Шаг '+(i+1)+' из '+specs.length+' · '+specs[i].name;
+   progress.querySelector('.rg-wizard-percent').textContent=percent+'%';
+   progress.querySelector('.rg-wizard-track').setAttribute('aria-valuenow',String(percent));
+   progress.querySelector('.rg-wizard-track span').style.width=percent+'%';
+   stages.forEach((b,n)=>{b.classList.toggle('active',n===i);b.classList.toggle('done',n<i);b.disabled=n>=i;b.setAttribute('aria-current',n===i?'step':'false');b.textContent=n<i?'✓':String(n+1);});
+   back.disabled=i===0;next.hidden=i===5;nav.classList.toggle('rg-wizard-last',i===5);
+   if(i===5)summary();
+   box.scrollTop=0;
+  }
+  back.onclick=()=>{if(i>0){i--;render();}};
+  next.onclick=()=>{const error=validation(i);if(error){showError(error);return;}if(i<5){i++;furthest=Math.max(furthest,i);render();}};
+  box.addEventListener('input',()=>{errors.hidden=true;});
+  box.addEventListener('change',()=>{errors.hidden=true;});
+  // Guard both existing preview and submit actions, preserving their server-side validation.
+  box.addEventListener('click',e=>{const btn=e.target.closest('button');if(!buttons.includes(btn))return;for(let n=0;n<5;n++){const error=validation(n);if(error){e.preventDefault();e.stopImmediatePropagation();i=n;render();showError(error);return;}}},true);
+  render();
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initWizard,{once:true});else initWizard();
+})();
+
+</script>
 
 <style id="wizard-neat-fields">.create-wizard input,.create-wizard textarea,.create-wizard select{background:#0b151c!important;border:1px solid var(--line)!important;border-radius:8px!important;color:#fff!important;box-shadow:none!important}.create-wizard input,.create-wizard select{height:32px!important;padding:0 8px!important;font-size:10px!important}.create-wizard textarea{min-height:100px!important;padding:9px!important;font-size:10px!important}.create-wizard .photo-upload,.create-wizard .winner-mode label{background:#0b151c;border:1px solid var(--line);border-radius:8px}.create-wizard .photo-upload{padding:10px}.create-wizard .winner-mode{border:0;padding:0}.create-wizard .winner-mode label{padding:10px}.create-wizard .field-note{padding:0 2px}</style>
 
@@ -3206,5 +3297,50 @@ observer.observe(document.body,{childList:true,subtree:true,characterData:true})
 </style>
 <style id="rg-colored-icons-v1">.rg-ui-icon{color:inherit!important;filter:drop-shadow(0 1px 1px #0005)} .rg-ad-icon .rg-ui-icon{width:26px!important;height:26px!important}.nav .rg-ui-icon{width:23px!important;height:23px!important}.owner-icon .rg-ui-icon{width:21px!important;height:21px!important}</style>
 <style id="rg-native-color-icons-v2">.rg-color-pictogram{font-family:"Noto Color Emoji","Apple Color Emoji","Segoe UI Emoji",sans-serif!important;font-weight:400!important;font-style:normal!important;line-height:1!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;filter:none!important;background:none!important;border:0!important;box-shadow:none!important;font-size:1.15em!important}.nav .rg-color-pictogram,.rg-ad-icon .rg-color-pictogram{font-size:23px!important}.owner-icon .rg-color-pictogram{font-size:21px!important}</style>
+<style id="rg-create-wizard-theme-v2">
+#createView .create-wizard[data-wizard="2"]{--wiz-bg:#301820;--wiz-panel:#492831;--wiz-accent:#E4C9AC;--wiz-soft:#A86B7A;--wiz-text:#FFF4EB;background:linear-gradient(155deg,#301820,#211218)!important;border:1px solid #79505b!important;border-radius:20px!important;padding:16px!important;overflow-y:auto!important;overflow-x:hidden!important;gap:0!important;scrollbar-width:thin}
+#createView .create-wizard[data-wizard="2"]>h2{font-size:23px!important;line-height:1.2!important;color:var(--wiz-accent)!important;margin:0 0 6px!important;text-align:left!important}
+#createView .create-wizard[data-wizard="2"]>.create-hint{font-size:13px!important;line-height:1.4!important;color:#d9b8bf!important;margin:0 0 16px!important;text-align:left!important}
+#createView .create-wizard[data-wizard="2"] .rg-wizard-progress{flex:0 0 auto!important;margin:0 0 16px!important;padding:12px!important;background:#241219!important;border:1px solid #734c58!important;border-radius:14px!important}
+#createView .rg-wizard-top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:9px}
+#createView .rg-wizard-top .wizard-count,#createView .rg-wizard-percent{font-size:12px!important;font-weight:700;color:#e4c9ac!important;margin:0!important;text-align:left!important}
+#createView .rg-wizard-track{height:6px;border-radius:8px;background:#57343e;overflow:hidden}
+#createView .rg-wizard-track span{height:100%;display:block;background:#e4c9ac;border-radius:8px}
+#createView .rg-wizard-stages{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px;margin-top:12px}
+#createView .create-wizard[data-wizard="2"] .rg-wizard-stage{min-width:0!important;width:100%!important;height:32px!important;min-height:32px!important;padding:0!important;margin:0!important;border-radius:9px!important;border:1px solid #79505b!important;background:#3b2029!important;color:#e9cbd0!important;font-size:13px!important;opacity:1!important;box-shadow:none!important}
+#createView .create-wizard[data-wizard="2"] .rg-wizard-stage.active{background:#e4c9ac!important;color:#301820!important;border-color:#e4c9ac!important;font-weight:800}
+#createView .create-wizard[data-wizard="2"] .rg-wizard-stage.done{background:#68414e!important;color:#fff4eb!important;border-color:#a86b7a!important}
+#createView .create-wizard[data-wizard="2"] .rg-wizard-step.active{flex:0 0 auto!important;gap:7px!important;padding:12px!important;background:#40222c!important;border:1px solid #79505b!important;border-radius:16px!important;box-sizing:border-box!important}
+#createView .rg-wizard-heading{display:flex;align-items:center;gap:12px;margin:0 0 8px}
+#createView .rg-wizard-icon{flex:0 0 44px;height:44px;display:grid;place-items:center;background:#57323e;border-radius:13px;font-size:24px;line-height:1}
+#createView .create-wizard[data-wizard="2"] .rg-wizard-heading h3{margin:0 0 4px!important;color:#fff4eb!important;font-size:17px!important;line-height:1.25!important}
+#createView .create-wizard[data-wizard="2"] .rg-wizard-heading p{margin:0!important;color:#d9b8bf!important;font-size:12px!important;line-height:1.4!important}
+#createView .rg-wizard-label{font-size:13px!important;font-weight:650;color:#e4c9ac!important;margin-top:5px!important}
+#createView .create-wizard[data-wizard="2"] input:not([type=hidden]):not([type=radio]):not([type=file]),#createView .create-wizard[data-wizard="2"] textarea,#createView .create-wizard[data-wizard="2"] select{height:46px!important;min-height:46px!important;width:100%!important;padding:10px 12px!important;margin:0 0 3px!important;font-size:15px!important;color:#fff4eb!important;background:#28151d!important;border:1px solid #946575!important;border-radius:11px!important;box-sizing:border-box!important;color-scheme:dark}
+#createView .create-wizard[data-wizard="2"] textarea{min-height:112px!important;height:112px!important;resize:vertical}
+#createView .create-wizard[data-wizard="2"] input::placeholder,#createView .create-wizard[data-wizard="2"] textarea::placeholder{color:#c6a6af!important}
+#createView .create-wizard[data-wizard="2"] .field-note,#createView .create-wizard[data-wizard="2"] .field-examples{color:#d7b8bf!important;font-size:12px!important;margin:0 0 5px!important;line-height:1.4!important}
+#createView .create-wizard[data-wizard="2"] .field-examples span:not(:first-child){display:none!important}
+#createView .create-wizard[data-wizard="2"] .photo-upload,#createView .create-wizard[data-wizard="2"] .winner-mode label,#createView .create-wizard[data-wizard="2"] .create-channel-option,#createView .create-wizard[data-wizard="2"] .create-channel-empty{background:#28151d!important;border:1px solid #946575!important;border-radius:12px!important;color:#fff4eb!important}
+#createView .create-wizard[data-wizard="2"] .winner-mode label:has(input:checked),#createView .create-wizard[data-wizard="2"] .create-channel-option.selected{border-color:#e4c9ac!important;background:#57343e!important}
+#createView .create-wizard[data-wizard="2"] .winner-mode input[type=radio]{width:18px!important;height:18px!important;min-height:18px!important;accent-color:#e4c9ac!important;margin:0 8px 0 0!important;vertical-align:middle}
+#createView .create-wizard[data-wizard="2"] .winner-mode small,#createView .create-wizard[data-wizard="2"] .create-channel-option small{color:#d7b8bf!important}
+#createView .create-wizard[data-wizard="2"] .rg-wizard-nav{flex:0 0 auto!important;margin:14px 0 0!important;padding:0!important;border:0!important;gap:9px!important}
+#createView .create-wizard[data-wizard="2"] .rg-wizard-nav button,#createView .create-wizard[data-wizard="2"] .rg-wizard-step>button.create-btn{min-height:48px!important;height:auto!important;padding:11px!important;font-size:14px!important;border-radius:12px!important;line-height:1.3!important;box-shadow:none!important}
+#createView .create-wizard[data-wizard="2"] #wizNext,#createView .create-wizard[data-wizard="2"] button[data-rg-submit-create="1"]{background:#e4c9ac!important;color:#301820!important;border:1px solid #e4c9ac!important;font-weight:750!important}
+#createView .create-wizard[data-wizard="2"] #wizBack,#createView .create-wizard[data-wizard="2"] button[data-rg-preview-create="1"]{background:#301820!important;color:#e4c9ac!important;border:1px solid #a86b7a!important}
+#createView .create-wizard[data-wizard="2"] #wizBack:disabled{opacity:.42!important}
+#createView .create-wizard[data-wizard="2"] #wizNext[hidden],#createView .rg-wizard-error[hidden]{display:none!important}
+#createView .create-wizard[data-wizard="2"] .rg-wizard-last{grid-template-columns:1fr!important}
+#createView .rg-wizard-error{color:#fff4eb!important;background:#6c2638;border:1px solid #c78695;border-radius:10px;padding:10px;margin-top:10px;font-size:13px;line-height:1.4}
+#createView .rg-wizard-summary-photo{width:100%;max-height:180px;object-fit:contain;background:#28151d;border-radius:12px}
+#createView #rgWizardSummary dl{margin:8px 0;display:grid;gap:0}
+#createView #rgWizardSummary dl>div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 8px;padding:9px 0;border-bottom:1px solid #79505b}
+#createView #rgWizardSummary dt{font-size:11px;color:#d7b8bf;grid-column:1}
+#createView #rgWizardSummary dd{font-size:14px;color:#fff4eb;grid-column:1;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+#createView .create-wizard[data-wizard="2"] .rg-wizard-edit{grid-column:2;grid-row:1/3;align-self:center;background:transparent!important;color:#e4c9ac!important;border:1px solid #a86b7a!important;border-radius:8px!important;font-size:11px!important;margin:0!important;padding:6px 8px!important;min-height:32px!important;min-width:0!important;width:auto!important;box-shadow:none!important}
+@media(max-width:350px){#createView .create-wizard[data-wizard="2"]{padding:10px!important}#createView .create-wizard[data-wizard="2"] .rg-wizard-step.active{padding:10px!important}}
+
+</style>
 </body>
 </html>
