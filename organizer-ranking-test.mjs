@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import {createOrganizerRanking,rankingPeriod} from './organizer-ranking.js';
+const db=new Database(':memory:');
+try{
+ // Small deliberately adversarial isolated fixtures; no production database.
+ db.exec(`CREATE TABLE users(max_user_id TEXT PRIMARY KEY,first_name TEXT);
+ CREATE TABLE giveaways(id INTEGER PRIMARY KEY,organizer_id TEXT,status TEXT);
+ CREATE TABLE giveaway_draws(giveaway_id INTEGER,eligibility_verified INTEGER,eligible_participants_count INTEGER,drawn_at TEXT);
+ CREATE TABLE giveaway_participants(giveaway_id INTEGER,user_id TEXT,eligible_at_draw INTEGER);
+ CREATE TABLE giveaway_winners(giveaway_id INTEGER,user_id TEXT);`);
+ const now=Date.parse('2026-12-07T12:00:00Z');
+ const ranking=createOrganizerRanking(db,()=>now);
+ let id=0;
+ function add(uid,users,opts={}){
+  const gid=++id;
+  db.prepare('INSERT OR IGNORE INTO users VALUES(?,?)').run(uid,'QA '+uid);
+  db.prepare('INSERT INTO giveaways VALUES(?,?,?)').run(gid,uid,opts.status||'finished');
+  const draw=db.prepare('INSERT INTO giveaway_draws VALUES(?,?,?,?)');
+  draw.run(gid,opts.verified??1,users.length,opts.at||'2026-10-01 10:00:00');
+  if(opts.duplicate)draw.run(gid,1,users.length,'2026-10-01 10:00:00');
+  for(const u of users)db.prepare('INSERT INTO giveaway_participants VALUES(?,?,1)').run(gid,u);
+  db.prepare('INSERT INTO giveaway_participants VALUES(?,?,0)').run(gid,'999');
+  if(users.length&&!opts.noWinner)db.prepare('INSERT INTO giveaway_winners VALUES(?,?)').run(gid,users[0]);
+ }
+ assert.equal(rankingPeriod(2026,1,now).state,'ended');
+ assert.equal(rankingPeriod(2026,2,now).state,'current');
+ assert.equal(rankingPeriod(2027,1,now).state,'future');
+ assert.equal(new Date(rankingPeriod(2026,2,now).start_ms).toISOString(),'2026-06-30T21:00:00.000Z');
+ assert.throws(()=>rankingPeriod(2026,3,now),{status:400});
+ add('100',['900','901'],{duplicate:true,at:'2026-06-30 21:00:00'});
+ add('100',['900','902']);
+ add('200',['900','901','902']);
+ add('200',['901']);
+ add('300',['900','901']);
+ add('400',['900']);
+ add('100',['903'],{at:'2026-06-30 20:59:59'});
+ add('100',['903'],{at:'2026-12-07 12:00:01'});
+ add('100',['903'],{at:'2026-12-31 21:00:00'});
+ add('100',['903'],{verified:0});
+ add('100',['903'],{noWinner:true});
+ add('100',[],{});
+ add('100',['903'],{status:'active'});
+ add('100',['100'],{});
+ for(let i=500;i<525;i++)add(String(i),['900']);
+ const all=ranking.get(2026,2,null,true);
+ assert.deepEqual(all.rows.slice(0,4).map(r=>[r.organizer_id,r.place,r.completed,r.eligible_users]),[['100',1,2,3],['200',1,2,3],['300',3,1,2],['400',4,1,1]]);
+ assert.equal(all.rows.length,29);
+ const own=ranking.get(2026,2,'524');
+ assert.equal(own.rows.length,20);
+ assert.deepEqual(own.own,{place:4,completed:1,eligible_users:1,is_me:true});
+ assert.equal(own.rows.some(r=>r.is_me),false);
+ assert.ok(own.rows.every(r=>!('organizer_id' in r)&&!('first_name' in r)));
+ assert.equal(ranking.get(2026,2,'100').rows[0].is_me,true);
+ assert.equal(ranking.get(2026,2,'999').own,null);
+ assert.equal(ranking.get(2026,1,'100').own.completed,1);
+ assert.deepEqual(ranking.get(2027,1,'100').rows,[]);
+ assert.equal(own.rewards_enabled,false);
+ assert.equal(own.provisional,true);
+ console.log('Organizer ranking: Moscow boundaries, actual draw date, future exclusion, verified winners only, distinct counts, shared ranks, own rank outside top 20, privacy and no rewards OK');
+}finally{db.close();}

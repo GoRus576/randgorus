@@ -127,6 +127,7 @@
     box.innerHTML='<p class="profile-empty-message">Здесь собраны специальные акции RandGoRus.</p><div class="profile-window-links">'+
       '<button type="button" onclick="showNotice(\'💰 «Приз растёт» активна: каждый участник добавляет 2 ₽. Максимум — 10 000 ₽ при 5 000 участниках.\')">💰 <b>Приз растёт</b><br><small style="display:block;margin-top:5px;color:#e8c56b;font-weight:700">АКТИВНА · +2 ₽ за участника · максимум 10 000 ₽</small></button>'+ 
       '<button type="button" onclick="showNotice(\'🤝 Акция «Приведи организатора» пока закрыта. Скоро откроем.\')">🤝 <b>Приведи организатора</b><br><small style="display:block;margin-top:5px;color:#8f8f8f;font-weight:700">🔒 СКОРО · акция видна, но участие пока закрыто</small></button>'+
+      '<button type="button" onclick="rgOpenOrganizerRanking()">🥇 <b>Топ-организатор полугодия</b><br><small>Предварительный рейтинг</small></button>'+
       '</div>';
   };
   window.openHotContest=async function(){
@@ -2387,12 +2388,39 @@ window.loadAdminAdvertising=async function(){
   if(typeof oldPlans==='function')btn(p,'Дополнительные и временные акции',()=>window.openAdminWindow('Дополнительные и временные акции','loadOwnerPromotionPlans'));
   }catch(e){p.textContent='Ошибка: '+e.message;}
  };
- window.loadOwnerBonusRanking=async function(){
- const p=root();p.replaceChildren();add(p,'Предварительный рейтинг. Награды автоматически не выдаются.');
- const year=input(p,'Год','number',String(new Date().getFullYear())),l=add(p,'Полугодие','label'),half=document.createElement('select');for(const [v,t] of [['1','Январь — июнь'],['2','Июль — декабрь']]){const o=add(half,t,'option');o.value=v;}half.value=new Date().getMonth()<6?'1':'2';l.append(half);
- const results=add(p,'','div');
- async function load(){const d=await window.adminFetch('/api/admin/bonus-organizer-ranking?year='+encodeURIComponent(year.value)+'&half='+half.value);if(p.dataset.loader!=='loadOwnerBonusRanking')return;results.replaceChildren();add(results,d.criterion);for(const [i,r] of d.rows.entries()){const c=add(results,'','div');c.className='admin-item';add(c,(i+1)+'. '+(r.first_name||r.organizer_id),'h4');add(c,'Завершено: '+r.completed+' · Уникальных допущенных: '+r.eligible_users);}if(!d.rows.length)add(results,'За выбранный период нет завершённых розыгрышей с протоколом.');}
- btn(p,'Показать рейтинг',load);try{await load();}catch(e){results.textContent=e.message;}
+ window.loadOwnerBonusRanking=async function(){await window.rgRenderOrganizerRanking(root(),true);};
+ window.rgOpenOrganizerRanking=async function(){
+  const p=window.openProfileWindow('Топ-организатор полугодия','organizer_ranking');
+  if(p)await window.rgRenderOrganizerRanking(p,false);
+ };
+ window.rgRenderOrganizerRanking=async function(p,admin){
+  if(!p)return;
+  p.replaceChildren();add(p,'Предварительный рейтинг','h3');
+  add(p,'Награды не назначаются автоматически. '+(admin?'Виден только владельцу.':'Данные других организаторов обезличены.'));
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'numeric'}).formatToParts(new Date());
+  const currentYear=parts.find(x=>x.type==='year').value,currentMonth=Number(parts.find(x=>x.type==='month').value);
+  const year=input(p,'Год','number',currentYear);year.min=2020;year.max=2100;
+  const l=add(p,'Полугодие','label'),half=document.createElement('select');
+  for(const [v,t] of [['1','Январь — июнь'],['2','Июль — декабрь']]){const o=add(half,t,'option');o.value=v;}
+  half.value=currentMonth<=6?'1':'2';l.append(half);
+  const results=add(p,'','div');let generation=0;
+  const current=()=>results.isConnected&&(admin?p.dataset.loader==='loadOwnerBonusRanking':p.dataset.section==='organizer_ranking');
+  async function load(){
+   const g=++generation;
+   results.textContent='Загрузка…';
+   try{
+    const url=(admin?'/api/admin/bonus-organizer-ranking':'/api/organizer/ranking')+'?year='+encodeURIComponent(year.value)+'&half='+half.value;
+    let d;if(admin)d=await window.adminFetch(url);else{const r=await fetch(url,{cache:'no-store'});d=await r.json();if(!r.ok)throw Error(d.error||'Ошибка');}
+    if(!current()||g!==generation)return;
+    results.replaceChildren();
+    add(results,({current:'Полугодие продолжается',ended:'Полугодие завершено',future:'Полугодие ещё не началось'})[d.period.state]);
+    add(results,d.criterion);
+    if(!admin){const own=add(results,'','div');own.className='admin-item';add(own,'Ваш результат','h4');add(own,d.own?'Место: '+d.own.place+' · Розыгрышей: '+d.own.completed+' · Уникальных допущенных: '+d.own.eligible_users:'Пока нет результата в рейтинге.');}
+    for(const r of d.rows){const c=add(results,'','div');c.className='admin-item';add(c,r.place+'. '+(admin?(r.first_name||'Организатор'):r.is_me?'Вы':'Организатор'),'h4');if(admin)add(c,'MAX ID: '+r.organizer_id);add(c,'Завершено: '+r.completed+' · Уникальных допущенных: '+r.eligible_users);}
+    if(!d.rows.length)add(results,'За выбранный период нет подходящих розыгрышей.');
+   }catch(e){if(current()&&g===generation)results.textContent=e.message;}
+  }
+  btn(p,'Показать рейтинг',load);await load();
  };
 
 })();

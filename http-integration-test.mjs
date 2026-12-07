@@ -60,6 +60,8 @@ try{
  const live=await call('/api/health',200);assert.equal(live.max_api_state,'unavailable');
  await call('/api/admin/summary',401);
  await call('/api/bonuses/progress/1',401);
+ await call('/api/organizer/ranking?year=2026&half=2',401);
+ await call('/api/admin/bonus-organizer-ranking?year=2026&half=2',401);
  await login(999,403);
  await login(100,401,data(100,-901));
  await login(100,401,data(100,301));
@@ -70,6 +72,10 @@ try{
  assert.ok(owner);
  await call('/api/bonuses/progress/999999',404,owner);
  await call('/api/bonuses/progress/0',400,owner);
+ await call('/api/organizer/ranking?year=2026&half=3',400,owner);
+ const emptyRanking=await call('/api/organizer/ranking?year=2026&half=2',200,owner);assert.deepEqual(emptyRanking.rows,[]);assert.equal(emptyRanking.own,null);assert.equal(emptyRanking.rewards_enabled,false);
+ await call('/api/admin/bonus-organizer-ranking?year=2026&half=2',200,owner);
+
  const session=await call('/api/auth/session',200,owner);assert.equal(session.is_admin,true);
  const health=await call('/api/admin/system-health',200,owner);assert.equal(health.max_api.state,'unavailable');assert.ok(health.max_api.checked_at);
  for(const route of ['/api/admin/summary','/api/admin/finance','/api/admin/advertising','/api/admin/maintenance','/api/admin/organizer-access','/api/admin/analytics','/api/admin/notification-health','/api/admin/bonus-campaigns','/api/admin/users','/api/admin/reports','/api/admin/moderators','/api/giveaways','/api/me','/api/profile','/api/maintenance/status'])await call(route,200,owner);

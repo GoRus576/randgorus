@@ -19,6 +19,7 @@ import { commitmentForActivation, computeDrawOutcome, DRAW_PROTOCOL_VERSION } fr
 import { readBonusWeights } from '../weighted-draw.js';
 import { confirmedMemberIds } from '../required-max-channels.js';
 import { createRequiredChannelRuntime } from '../required-channel-runtime.js';
+import { createOrganizerRanking } from '../organizer-ranking.js';
 import { createExtraChannelDrafts } from '../extra-channel-drafts.js';
 
 process.umask(0o077);
@@ -2414,13 +2415,14 @@ app.post('/api/admin/bonus-campaigns/:id/archive',(req,res)=>{
  const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1||req.body?.confirmed!==true)return res.status(400).json({error:'Подтвердите архивирование'});
  try{db.transaction(()=>{promotions.archive(id);moderators.audit(a.userId,String(id),'bonus_archive');}).immediate();res.json({success:true});}catch(e){res.status(409).json({error:'После публикации розыгрыша условия акции изменить нельзя'});}
 });
+const organizerRanking=createOrganizerRanking(db);
 app.get('/api/admin/bonus-organizer-ranking',(req,res)=>{
  if(!requireAdmin(req,res))return;
- const year=Number(req.query.year),half=Number(req.query.half);
- if(!Number.isInteger(year)||year<2020||year>2100||![1,2].includes(half))return res.status(400).json({error:'Укажите год и полугодие'});
- const start=new Date(Date.UTC(year,half===1?0:6,1)-10800000).toISOString(),finish=new Date(Date.UTC(year,half===1?6:12,1)-10800000).toISOString();
- const rows=db.prepare(`SELECT g.organizer_id,u.first_name,COUNT(DISTINCT g.id) completed,COUNT(DISTINCT p.user_id) eligible_users FROM giveaways g JOIN giveaway_draws d ON d.giveaway_id=g.id LEFT JOIN users u ON u.max_user_id=g.organizer_id LEFT JOIN giveaway_participants p ON p.giveaway_id=g.id AND p.eligible_at_draw=1 WHERE g.status IN ('finished','completed') AND datetime(g.end_date||' '||g.end_time,'-'||COALESCE(g.timezone_offset,180)||' minutes')>=datetime(?) AND datetime(g.end_date||' '||g.end_time,'-'||COALESCE(g.timezone_offset,180)||' minutes')<datetime(?) GROUP BY g.organizer_id ORDER BY completed DESC,eligible_users DESC,g.organizer_id LIMIT 100`).all(start,finish);
- res.json({rows,criterion:'Предварительный рейтинг по завершённым розыгрышам; при равенстве — по уникальным допущенным участникам'});
+ try{res.setHeader('Cache-Control','no-store');res.json(organizerRanking.get(Number(req.query.year),Number(req.query.half),null,true));}catch(e){res.status(e.status||500).json({error:e.status?e.message:'Ошибка рейтинга'});}
+});
+app.get('/api/organizer/ranking',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ try{res.setHeader('Cache-Control','no-store');res.json(organizerRanking.get(Number(req.query.year),Number(req.query.half),a.userId));}catch(e){res.status(e.status||500).json({error:e.status?e.message:'Ошибка рейтинга'});}
 });
 const finance=createFinance(db);
 const organizerAccess=createOrganizerAccess(db);
