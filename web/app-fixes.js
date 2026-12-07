@@ -2186,7 +2186,7 @@ window.loadNotifications=async function(offset=0,append=false){
 
 window.loadAdminAdvertising=async function(){
  const box=document.getElementById('adminWindowContent');if(!box)return;
- const places={home:'Главная',catalog:'Каталог',promotion:'Продвижение розыгрышей',max:'MAX',vk:'VK',site:'Сайт'};
+ const places={home:'Главная',catalog:'Каталог',promotion:'Продвижение розыгрышей',max:'MAX',site:'Сайт'};
  try{
  const rows=await window.adminFetch('/api/admin/advertising');
  box.replaceChildren();
@@ -2297,7 +2297,7 @@ window.loadAdminAdvertising=async function(){
 
 
 (function(){
- const places={home:'Главная Mini App',catalog:'Каталог',promotion:'Продвижение розыгрышей',max:'MAX',vk:'VK',site:'Сайт'};
+ const places={home:'Главная Mini App',catalog:'Каталог',promotion:'Продвижение розыгрышей',max:'MAX',site:'Сайт'};
  const add=(p,t,tag='p')=>{const n=document.createElement(tag);n.textContent=t;p.append(n);return n;};
  const post=(url,data)=>window.adminFetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
  const btn=(p,t,fn)=>{const b=add(p,t,'button');b.type='button';b.className='create-btn';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){alert(e.message);}finally{b.disabled=false;}};return b;};

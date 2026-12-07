@@ -2212,7 +2212,7 @@ app.post('/api/admin/advertising',(req,res)=>{
  const price=Number(b.price_kopecks),start=String(b.starts_at||''),end=String(b.ends_at||'');
  const region=String(b.region||'').trim(),url=String(b.target_url||'').trim();
  const date=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
- if(!title||title.length>200||!['home','catalog','promotion','max','vk','site'].includes(placement)||!Number.isSafeInteger(price)||price<0||price>10000000000||!date(start)||!date(end)||end<start||region.length>100||url.length>500)return res.status(400).json({error:'Проверьте параметры размещения'});
+ if(!title||title.length>200||!['home','catalog','promotion','max','site'].includes(placement)||!Number.isSafeInteger(price)||price<0||price>10000000000||!date(start)||!date(end)||end<start||region.length>100||url.length>500)return res.status(400).json({error:'Проверьте параметры размещения'});
  if(url){try{const u=new URL(url);if(u.protocol!=='https:'||u.username||u.password)throw Error();}catch{return res.status(400).json({error:'Укажите корректную HTTPS-ссылку'});}}
  const r=db.prepare('INSERT INTO rg_ad_placements(title,placement,price_kopecks,starts_at,ends_at,region,target_url) VALUES(?,?,?,?,?,?,?)').run(title,placement,price,start,end,region,url);
  res.status(201).json({id:Number(r.lastInsertRowid),status:'draft'});

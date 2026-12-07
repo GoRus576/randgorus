@@ -112,6 +112,7 @@ try{
  const ad=await call('/api/admin/advertising',201,owner,{title:'QA ad',placement:'home',price_kopecks:0,starts_at:today,ends_at:today,target_url:'https://example.invalid'});
  await call('/api/admin/advertising/'+ad.id+'/enabled',404,owner,{enabled:true});
  await call('/api/admin/advertising/'+ad.id+'/archive',200,owner,{});
+ await call('/api/admin/advertising',400,owner,{title:'Removed placement',placement:'vk',price_kopecks:0,starts_at:today,ends_at:today,target_url:'https://example.invalid'});
  const catalog=await call('/api/admin/advertising',201,owner,{title:'QA catalog ad',placement:'catalog',price_kopecks:0,starts_at:today,ends_at:today,target_url:'https://example.invalid'});
  const creative={image:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aezsAAAAASUVORK5CYII=',advertiser:'QA only',erid:'QA_only'};
  await call('/api/admin/advertising/'+catalog.id+'/creative',200,owner,creative);
