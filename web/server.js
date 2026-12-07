@@ -18,6 +18,7 @@ import { validMaxId, confirmedChannelOwner } from '../channel-ownership.js';
 import { commitmentForActivation, computeDrawOutcome, DRAW_PROTOCOL_VERSION } from '../draw-proof.js';
 import { readBonusWeights } from '../weighted-draw.js';
 import { confirmedMemberIds } from '../required-max-channels.js';
+import { createExtraChannelDrafts } from '../extra-channel-drafts.js';
 
 process.umask(0o077);
 
@@ -1776,6 +1777,7 @@ app.post('/api/admin/giveaways/:id/status', async (req, res) => {
   if(!isAdminSession(actor)&&!((requested==='active'&&g.status==='pending'&&moderators.has(actor.userId,'approve'))||(requested==='rejected'&&((g.status==='pending'&&moderators.has(actor.userId,'reject'))||(['active','suspended'].includes(g.status)&&moderators.has(actor.userId,'unpublish'))))))return res.status(403).json({error:'Недостаточно полномочий для этого статуса'});
   if (status === 'active') {
     if (!['pending','rejected'].includes(String(g.status))) return res.status(409).json({ error: 'Этот розыгрыш нельзя активировать из текущего статуса' });
+    if(extraChannelDrafts.hasSelection(g.id))return res.status(409).json({error:'Дополнительные каналы сохранены в черновике. Многоканальная публикация пока недоступна.'});
     if (!publicReadyGiveaway(g)) return res.status(409).json({ error: 'Розыгрыш заполнен не полностью. Проверьте название, приз, условия, дату, время, канал, способ получения и настройки победителей' });
     const endMs = parseLocalEnd(g.end_date, g.end_time, MSK_OFFSET_MINUTES);
     if (!Number.isFinite(endMs) || endMs <= Date.now() + 60 * 1000) return res.status(409).json({ error: 'Перед публикацией укажите будущую дату и время окончания' });
@@ -1792,7 +1794,7 @@ app.post('/api/admin/giveaways/:id/status', async (req, res) => {
       return db.prepare("UPDATE giveaways SET status='active',manual_draw_notified_at=NULL,suspended_reason='',suspended_at=NULL,draw_seed_secret=?,draw_seed_commitment=?,draw_seed_committed_at=?,draw_protocol_version=? WHERE id=? AND status IN ('pending','rejected')").run(proof.secret, proof.commitment, committedAt, proof.protocolVersion, id);
     });
     let activated;
-    try { activated=activateTx.immediate(); } catch(e) { if(String(e.message).includes('RG_BLOCKED'))return res.status(409).json({error:'Организатор или канал ограничен администратором'});if(String(e.message).includes('bonus_publish_invalid'))return res.status(409).json({error:'Срок акции уже начался или протокол бонусов не подготовлен'});throw e; }
+    try { activated=activateTx.immediate(); } catch(e) { if(String(e.message).includes('RG_BLOCKED'))return res.status(409).json({error:'Организатор или канал ограничен администратором'});if(String(e.message).includes('RG_EXTRA_CHANNELS_DRAFT_ONLY'))return res.status(409).json({error:'У заявки сохранены дополнительные каналы в черновике. Многоканальная публикация пока недоступна.'});if(String(e.message).includes('bonus_publish_invalid'))return res.status(409).json({error:'Срок акции уже начался или протокол бонусов не подготовлен'});throw e; }
     if (!activated.changes) return res.status(409).json({ error: 'Статус розыгрыша уже изменился. Обновите список и повторите' });
     recordGiveawayEvent(id, g.status === 'rejected' ? 'republished' : 'approved', actor.userId, { from: g.status, to: 'active', source: 'web_admin', draw_protocol_version: proof.protocolVersion, draw_commitment: proof.commitment || null, committed_at: committedAt });
     if (g.organizer_id) enqueueNotification(`giveaway:${id}:approved:${Date.now()}`, g.organizer_id, `✅ Ваш розыгрыш «${String(g.title || '').replace(/[<>]/g, '')}» одобрен и опубликован.`, 'plain');
@@ -2474,6 +2476,29 @@ app.post('/api/organizer/analytics',(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  try{res.json(organizerAccess.analytics(a.userId,Number(req.body?.giveaway_id),req.body?.days===undefined?30:req.body.days));}catch(e){financeError(res,e);}
 });
+
+const extraChannelDrafts=createExtraChannelDrafts(db);
+const extraChannelPrice=()=>finance.tariffs().find(t=>t.title==='Дополнительный канал MAX'&&t.kind==='organizer'&&!t.archived_at)?.price_kopecks??null;
+app.get('/api/admin/extra-channel-drafts',(req,res)=>{
+ if(!requireAdmin(req,res))return;res.setHeader('Cache-Control','no-store');res.json({rows:extraChannelDrafts.list(),activation_enabled:false,price_kopecks:extraChannelPrice()});
+});
+app.post('/api/admin/extra-channel-drafts/:id/grant',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;if(req.body?.confirmed!==true)return res.status(400).json({error:'Подтвердите тестовый лимит'});
+ try{const id=Number(req.params.id);const r=db.transaction(()=>{const r=extraChannelDrafts.grant(id,req.body.slot_limit,req.body.reason,a.userId);moderators.audit(a.userId,String(id),'extra_channel_test_limit');return r;}).immediate();res.json(r);}catch(e){financeError(res,e);}
+});
+app.post('/api/admin/extra-channel-drafts/:id/revoke',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;if(req.body?.confirmed!==true)return res.status(400).json({error:'Подтвердите удаление черновика и отзыв лимита'});
+ try{const id=Number(req.params.id);db.transaction(()=>{extraChannelDrafts.revoke(id);moderators.audit(a.userId,String(id),'extra_channel_test_limit_revoke');}).immediate();res.json({success:true});}catch(e){financeError(res,e);}
+});
+app.get('/api/organizer/extra-channel-drafts',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;res.setHeader('Cache-Control','no-store');res.json({...extraChannelDrafts.forUser(a.userId),price_kopecks:extraChannelPrice()});
+});
+app.post('/api/organizer/extra-channel-drafts/:id',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ if(req.body?.confirmed!==true)return res.status(400).json({error:'Подтвердите сохранение черновика'});
+ try{const id=Number(req.params.id),ids=req.body.channel_ids;const p=extraChannelDrafts.plan(id,a.userId,ids);res.json(extraChannelDrafts.save(id,a.userId,ids,p.channels));}catch(e){financeError(res,e);}
+});
+
 app.get('/api/maintenance/status',(req,res)=>{
  if(!requireUser(req,res))return;res.setHeader('Cache-Control','no-store');res.json({active:['create','ads'].map(k=>maintenance.active(k)).filter(Boolean)});
 });

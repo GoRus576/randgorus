@@ -138,6 +138,30 @@ try{
   ownSecond=Number(extraFixture.prepare("INSERT INTO giveaways(title,status,organizer_id) VALUES('QA second','pending','100')").run().lastInsertRowid);
   foreign=Number(extraFixture.prepare("INSERT INTO giveaways(title,status,organizer_id) VALUES('QA foreign','pending','200')").run().lastInsertRowid);
  }finally{extraFixture.close();}
+ const channelFixture=new Database(path.join(work,'qa.db'));
+ try{const ins=channelFixture.prepare("INSERT INTO channels(chat_id,owner_user_id,title,link,normalized_link,is_channel,bot_is_admin,active) VALUES(?,?,?,?,?,1,1,1)");
+ ins.run(-101,'100','QA extra','https://max.ru/qa-extra','max.ru/qa-extra');
+ ins.run(-102,'200','QA foreign channel','https://max.ru/qa-foreign','max.ru/qa-foreign');
+ ins.run(-103,'100','QA other','https://max.ru/qa-other','max.ru/qa-other');
+ }finally{channelFixture.close();}
+ await call('/api/admin/extra-channel-drafts',401);
+ await call('/api/admin/extra-channel-drafts',403,manager);
+ await call('/api/organizer/extra-channel-drafts',401);
+ await call('/api/organizer/extra-channel-drafts',403,manager);
+ await call('/api/organizer/extra-channel-drafts/'+gid,403,owner,{channel_ids:[-101],confirmed:true});
+ await call('/api/admin/extra-channel-drafts/'+gid+'/grant',400,owner,{slot_limit:4,reason:'QA',confirmed:true});
+ await call('/api/admin/extra-channel-drafts/'+gid+'/grant',403,manager,{slot_limit:1,reason:'QA',confirmed:true});
+ await call('/api/admin/extra-channel-drafts/'+gid+'/grant',200,owner,{slot_limit:1,reason:'QA',confirmed:true});
+ const drafts=await call('/api/organizer/extra-channel-drafts',200,owner);assert.deepEqual(drafts.rows.map(r=>r.id),[gid]);assert.equal(drafts.activation_enabled,false);assert.ok(!drafts.channels.some(r=>r.chat_id===-102));
+ await call('/api/organizer/extra-channel-drafts/'+gid,400,owner,{channel_ids:[-101,-103],confirmed:true});
+ await call('/api/organizer/extra-channel-drafts/'+gid,409,owner,{channel_ids:[-102],confirmed:true});
+ const saved=await call('/api/organizer/extra-channel-drafts/'+gid,200,owner,{channel_ids:[-101],confirmed:true});assert.equal(saved.selected[0].chat_id,-101);
+ const guardDb=new Database(path.join(work,'qa.db'));
+ try{assert.throws(()=>guardDb.prepare("UPDATE giveaways SET status='active' WHERE id=?").run(gid),/RG_EXTRA_CHANNELS_DRAFT_ONLY/);}finally{guardDb.close();}
+ await call('/api/admin/giveaways/'+gid+'/status',409,owner,{status:'active'});
+ await call('/api/organizer/extra-channel-drafts/'+gid,200,owner,{channel_ids:[],confirmed:true});
+ await call('/api/admin/extra-channel-drafts/'+gid+'/revoke',200,owner,{confirmed:true});
+ assert.equal((await call('/api/organizer/extra-channel-drafts',200,owner)).rows.length,0);
  await call('/api/organizer/analytics/giveaways',401);
  await call('/api/organizer/analytics/giveaways',403,manager);
  await call('/api/organizer/analytics/giveaways',403,owner);

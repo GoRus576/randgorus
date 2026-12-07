@@ -14,6 +14,7 @@ import { validMaxId, confirmedChannelOwner, inspectOwnedChannel } from './channe
 import { commitmentForActivation, computeDrawOutcome, DRAW_PROTOCOL_VERSION } from './draw-proof.js';
 import { readBonusWeights } from './weighted-draw.js';
 import { confirmedMemberIds } from './required-max-channels.js';
+import { createExtraChannelDrafts } from './extra-channel-drafts.js';
 
 process.umask(0o077);
 
@@ -45,6 +46,7 @@ if (!TOKEN) {
 const DB_PATH = process.env.RG_DB_PATH || 'randgorus.db';
 const db = new Database(DB_PATH);
 initializeDatabase(db);
+const extraChannelDrafts=createExtraChannelDrafts(db);
 const maintenance=createMaintenance(db);
 const promotions=createPromotions(db);
 const notificationQueue=createNotificationQueue(db);
@@ -1041,6 +1043,7 @@ async function approveGiveaway(id) {
   const g = db.prepare('SELECT * FROM giveaways WHERE id=?').get(Number(id));
   if (!g) return { ok: false, message: 'Розыгрыш не найден.' };
   if (g.status !== 'pending') return { ok: false, message: 'Этот розыгрыш уже обработан.' };
+  if(extraChannelDrafts.hasSelection(g.id))return {ok:false,message:'Дополнительные каналы сохранены в черновике. Многоканальная публикация пока недоступна.'};
   if (!giveawayReadyForPublication(g)) return { ok: false, message: 'Розыгрыш заполнен не полностью. Проверьте название, приз, условия, дату, время, канал, способ получения и настройки победителей.' };
   if (!g.channel_chat_id) return { ok: false, message: 'Обязательный канал ещё не подтверждён. Организатору нужно подключить канал.' };
   if (!(await verifyGiveawayChannel(g))) return { ok: false, message: 'Обязательный канал не подтверждён. Проверьте владельца канала и права бота.' };
@@ -1896,6 +1899,7 @@ bot.action(/^approve_(\d+)$/, async ctx => {
     await ctx.reply(r.message || '✅ Готово.', { attachments: [Keyboard.inlineKeyboard([[Keyboard.button.callback('⏳ К модерации','admin_pending_sync')]])] });
   } catch (e) {
     if(String(e.message).includes('RG_BLOCKED'))return ctx.reply('Организатор или канал ограничен администратором.');
+    if(String(e.message).includes('RG_EXTRA_CHANNELS_DRAFT_ONLY'))return ctx.reply('Многоканальная публикация пока недоступна.');
     console.error('approve action:', e);
     await ctx.reply('❌ Не удалось одобрить розыгрыш. Ошибка сохранена в логах.', { attachments: [Keyboard.inlineKeyboard([[Keyboard.button.callback('⏳ К модерации','admin_pending_sync')]])] });
   }

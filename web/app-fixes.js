@@ -2617,3 +2617,41 @@ window.loadAdminAdvertising=async function(){
   }catch(e){p.textContent='Ошибка: '+e.message;}
  };
 })();
+
+
+(function(){
+ const add=(p,t,tag='p')=>{const n=document.createElement(tag);n.textContent=t;p.append(n);return n;};
+ const request=async(url,body)=>{const r=await fetch(url,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Ошибка');return d;};
+ const button=(p,t,fn)=>{const b=add(p,t,'button');b.type='button';b.className='create-btn secondary';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){alert(e.message);}finally{b.disabled=false;}};return b;};
+ const field=(p,t,type,value)=>{const l=add(p,t,'label'),i=document.createElement('input');i.type=type;i.value=value;l.append(i);return i;};
+ window.loadOwnerExtraChannelDrafts=async function(){
+  const p=document.getElementById('adminWindowContent');try{
+   const d=await request('/api/admin/extra-channel-drafts');if(p.dataset.loader!=='loadOwnerExtraChannelDrafts')return;p.replaceChildren();add(p,'Дополнительные каналы MAX','h3');add(p,'Тестовые лимиты для заявок на модерации. Оплата и многоканальная публикация выключены. При сохранении дополнительных каналов публикация заявки блокируется до удаления черновика.');
+   add(p,d.price_kopecks==null?'Цена пока не назначена.':'Черновая цена за канал: '+(d.price_kopecks/100).toLocaleString('ru-RU')+' ₽');
+   if(!d.rows.length)add(p,'Нет заявок на модерации без участников.');
+   for(const g of d.rows){const c=add(p,'','div');c.className='admin-item';add(c,g.title+' · №'+g.id,'h4');add(c,'MAX ID организатора: '+g.organizer_id);const n=field(c,'Тестовый лимит (1–3)','number',g.slot_limit||1);n.min=1;n.max=3;const reason=field(c,'Причина','text',g.reason||'');reason.maxLength=300;
+    add(c,'Выбрано: '+g.selected.length);for(const x of g.selected)add(c,x.title+' — '+x.link);button(c,'Выдать / изменить тестовый лимит',async()=>{if(!confirm('Выдать тестовый лимит без оплаты?'))return;await request('/api/admin/extra-channel-drafts/'+g.id+'/grant',{slot_limit:Number(n.value),reason:reason.value,confirmed:true});await window.loadOwnerExtraChannelDrafts();});
+    if(g.slot_limit)button(c,'Удалить черновик и отозвать лимит',async()=>{if(!confirm('Удалить дополнительные условия из черновика? Основной канал сохранится.'))return;await request('/api/admin/extra-channel-drafts/'+g.id+'/revoke',{confirmed:true});await window.loadOwnerExtraChannelDrafts();});
+   }
+  }catch(e){p.textContent='Ошибка: '+e.message;}
+ };
+ const oldAccess=window.loadOwnerOrganizerAccess;
+ window.loadOwnerOrganizerAccess=async function(...args){await oldAccess.apply(this,args);const p=document.getElementById('adminWindowContent');if(p?.dataset.loader==='loadOwnerOrganizerAccess')button(p,'Дополнительные каналы MAX',()=>window.openAdminWindow('Дополнительные каналы MAX','loadOwnerExtraChannelDrafts'));};
+ window.rgOpenExtraChannelDrafts=async function(){
+  const p=window.openProfileWindow('Дополнительные каналы MAX','extra_channel_drafts');if(!p)return;
+  try{const d=await request('/api/organizer/extra-channel-drafts');if(p.dataset.section!=='extra_channel_drafts')return;p.replaceChildren();add(p,'Черновики дополнительных подписок','h3');add(p,'Основной канал бесплатный. Здесь можно подготовить дополнительные каналы для заявки на модерации после выдачи тестового лимита владельцем. Списаний нет. Сохранённые условия пока не публикуются.');
+   if(!d.rows.length)add(p,'Нет заявок с выданным тестовым лимитом.');
+   for(const g of d.rows){const c=add(p,'','div');c.className='admin-item';add(c,g.title+' · №'+g.id,'h4');add(c,'Основной канал: '+g.channel_url);add(c,'Лимит: '+g.slot_limit);const available=d.channels.filter(x=>x.chat_id!==g.channel_chat_id),checks=[];
+    const selected=new Set(g.selected.map(x=>x.chat_id));
+    for(const x of available){const l=add(c,x.title||x.link,'label'),i=document.createElement('input');i.type='checkbox';i.checked=selected.has(x.chat_id);i.value=String(x.chat_id);l.prepend(i);checks.push(i);}
+    if(!available.length)add(c,'Нет других подключённых каналов MAX.');
+    if(g.selected.some(x=>!available.some(y=>y.chat_id===x.chat_id)))add(c,'Некоторые ранее выбранные каналы больше не доступны. Сохраните актуальный список.');
+    const total=add(c,'','b');const count=()=>{const n=checks.filter(i=>i.checked).length;total.textContent='Выбрано '+n+' из '+g.slot_limit+(d.price_kopecks==null?' · цена не назначена':' · ориентир '+(n*d.price_kopecks/100).toLocaleString('ru-RU')+' ₽')+' (не оплачивается)';};checks.forEach(i=>i.onchange=()=>{if(checks.filter(j=>j.checked).length>g.slot_limit){i.checked=false;alert('Лимит исчерпан');}count();});count();
+    button(c,'Сохранить черновик',async()=>{if(!confirm('Сохранить список? Пока выбраны дополнительные каналы, заявка не может быть опубликована.'))return;await request('/api/organizer/extra-channel-drafts/'+g.id,{channel_ids:checks.filter(i=>i.checked).map(i=>Number(i.value)),confirmed:true});await window.rgOpenExtraChannelDrafts();});
+    button(c,'Очистить дополнительные условия',async()=>{if(!confirm('Вернуться к одному основному каналу?'))return;await request('/api/organizer/extra-channel-drafts/'+g.id,{channel_ids:[],confirmed:true});await window.rgOpenExtraChannelDrafts();});
+   }
+  }catch(e){if(p.dataset.section==='extra_channel_drafts')p.textContent='Ошибка: '+e.message;}
+ };
+ const oldProfile=window.loadProfile;
+ if(typeof oldProfile==='function')window.loadProfile=async function(...args){await oldProfile.apply(this,args);document.getElementById('rgExtraChannelDraftsEntry')?.remove();const s=document.getElementById('rgOrganizerAnalyticsEntry');if(!s||!window.RG_AUTH_TOKEN||window.RG_APP_MODE!=='organizer')return;const b=document.createElement('button');b.id='rgExtraChannelDraftsEntry';b.type='button';b.className='secondary';b.textContent='Дополнительные каналы MAX';b.onclick=()=>window.rgOpenExtraChannelDrafts();s.after(b);};
+})();
