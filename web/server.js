@@ -117,7 +117,8 @@ app.use((req,res,next)=>{
   if (req.path === '/api/health' || req.path === '/api/auth/max') return next();
   const session = readSession(req);
   if (!session) return res.status(401).json({error:'Закрытое тестирование'});
-  if(session.userId!==ADMIN_ID && (!moderators.rights(session.userId).length || !(req.path.startsWith('/api/admin/') || ['/api/auth/session','/api/auth/logout'].includes(req.path)))) return res.status(403).json({error:'Доступ запрещён'});
+  const moderatorSelfService = (req.method==='GET' && req.path==='/api/legal/status') || (req.method==='POST' && req.path==='/api/legal/accept');
+  if(session.userId!==ADMIN_ID && (!moderators.rights(session.userId).length || !(req.path.startsWith('/api/admin/') || ['/api/auth/session','/api/auth/logout'].includes(req.path) || moderatorSelfService))) return res.status(403).json({error:'Доступ запрещён'});
   return next();
 });
 
