@@ -2498,12 +2498,56 @@ window.loadAdminAdvertising=async function(){
  async function api(url,body){const r=await fetch(url,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Ошибка');return d;}
  window.rgOpenOrganizerAnalytics=async function(){
   const p=window.openProfileWindow('Расширенная аналитика','organizer_analytics');if(!p)return;
-  try{const d=await api('/api/organizer/access');if(p.dataset.section!=='organizer_analytics')return;p.replaceChildren();const a=d.rows.find(x=>!x.revoked_ms&&x.starts_ms<=d.now_ms&&x.ends_ms>d.now_ms);
-   if(!a){add(p,'Расширенный доступ не активен. Базовые функции доступны бесплатно.');return;}
-   add(p,a.title,'h3');add(p,'Действует до '+date(a.ends_ms));add(p,'Использовано: '+a.used_draws+' / '+a.draw_limit+' розыгрышей');
-   const id=field(p,'ID вашего розыгрыша','number');id.min='1';const result=add(p,'','div');
-   btn(p,'Показать аналитику',async()=>{if(!confirm('Открытие статистики нового розыгрыша использует одну единицу лимита. Продолжить?'))return;const x=await api('/api/organizer/analytics',{giveaway_id:Number(id.value)});if(p.dataset.section!=='organizer_analytics')return;result.replaceChildren();add(result,x.giveaway.title,'h4');add(result,'Зафиксированных просмотров: '+x.recorded_views);add(result,'Уникальных зрителей: '+x.unique_viewers);add(result,'Участников: '+x.participants);add(result,'Использовано розыгрышей: '+x.used_draws+' / '+x.draw_limit);add(result,'Просмотры по дням (МСК)','h4');for(const day of x.daily)add(result,day.day+' — '+day.views);if(!x.daily.length)add(result,'Нет зарегистрированных просмотров.');});
-  }catch(e){p.textContent='Ошибка: '+e.message;}
+  const generation=String((Number(p.dataset.analyticsGeneration)||0)+1);p.dataset.analyticsGeneration=generation;
+  const current=()=>p.dataset.section==='organizer_analytics'&&p.dataset.analyticsGeneration===generation;
+  try{
+   const d=await api('/api/organizer/access');if(!current())return;p.replaceChildren();
+   const a=d.rows.find(x=>!x.revoked_ms&&x.starts_ms<=d.now_ms&&x.ends_ms>d.now_ms);
+   const summary=add(p,'','div');summary.className='admin-item rg-analytics-summary';
+   add(summary,a?a.title:'Расширенные инструменты','h3');
+   if(!a){add(summary,'Нет активного пакета. Базовые розыгрыши доступны бесплатно.');if(d.rows.length){const latest=d.rows[0];add(summary,'Последний пакет: '+latest.title+' · '+(latest.revoked_ms?'Отозван':'Истёк'));}add(summary,'Продажи пока не подключены.');return;}
+   add(summary,'Тестовый доступ · до '+date(a.ends_ms));
+   const remaining=add(summary,'','b'),usage=add(summary,'');
+   const showLimit=(used,limit)=>{remaining.textContent='Доступно новых розыгрышей: '+Math.max(0,limit-used);usage.textContent='Использовано: '+used+' / '+limit;};
+   showLimit(a.used_draws,a.draw_limit);
+   const label=add(p,'Ваш розыгрыш','label'),select=document.createElement('select');select.id='rgAnalyticsGiveaway';label.append(select);
+   const periodLabel=add(p,'Период (МСК)','label'),period=document.createElement('select');period.id='rgAnalyticsPeriod';for(const days of [7,30,90]){const opt=add(period,days+' дней','option');opt.value=days;}period.value='30';periodLabel.append(period);
+   const note=add(p,'','p');note.className='field-note';
+   const records=new Map();let cursor=null,loadedGrant=null,used=a.used_draws,limit=a.draw_limit;
+   const refreshOptions=()=>{const prev=select.value;select.replaceChildren();for(const r of records.values()){const opt=add(select,r.title+' · №'+r.id+(r.analytics_unlocked?' · Открыт':r.analytics_available?'':' · Лимит исчерпан'),'option');opt.value=r.id;opt.disabled=!r.analytics_available;}if([...select.options].some(o=>o.value===prev&&!o.disabled))select.value=prev;else select.selectedIndex=[...select.options].findIndex(o=>!o.disabled);updateNote();};
+   const result=add(p,'','div');result.className='rg-analytics-result';
+   const loadMore=btn(p,'Показать ещё розыгрыши',async()=>{if(cursor)await loadPage(cursor);});
+   const show=btn(p,'Показать аналитику',async()=>{
+    const row=records.get(Number(select.value));if(!row||!row.analytics_available)return;
+    const days=Number(period.value);
+    if(!row.analytics_unlocked&&!confirm('Открыть аналитику этого розыгрыша? Будет использована одна единица лимита.'))return;
+    const x=await api('/api/organizer/analytics',{giveaway_id:row.id,days});if(!current())return;
+    used=x.used_draws;limit=x.draw_limit;row.analytics_unlocked=true;
+    for(const r of records.values())r.analytics_available=r.analytics_unlocked||used<limit;
+    showLimit(used,limit);refreshOptions();
+    result.replaceChildren();add(result,x.giveaway.title,'h4');
+    const m=x.period;add(result,m.start_day+' — '+m.end_day+' МСК');
+    const metrics=add(result,'','div');metrics.className='rg-analytics-metrics';
+    for(const [t,v] of [['Просмотры',m.views],['Уникальные зрители',m.unique_viewers],['Нажатия «Участвовать»',m.join_clicks],['Новые участники',m.registered_joins]]){const c=add(metrics,'','div');add(c,String(v),'b');add(c,t,'small');}
+    add(result,'Участников за всё время: '+x.participants);
+    add(result,'Динамика просмотров и участий','h4');
+    const chart=add(result,'','div');chart.className='rg-analytics-days';const max=Math.max(1,...x.daily.map(r=>Math.max(r.views,r.joins)));
+    for(const r of [...x.daily].reverse()){const c=add(chart,'','div');c.className='rg-analytics-day';add(c,r.day.slice(8,10)+'.'+r.day.slice(5,7),'small');const bars=add(c,'','div');for(const [v,k] of [[r.views,'views'],[r.joins,'joins']]){const bar=add(bars,'','span');bar.className='rg-analytics-bar '+k;bar.style.width=(100*v/max)+'%';}add(c,r.views+' / '+r.joins,'small');}
+    add(result,'Золото — просмотры, зелёный — новые участники. Текущий день ещё не завершён.');
+    if(!m.views&&!m.join_clicks&&!m.registered_joins)add(result,'За выбранный период события не зарегистрированы.');
+   });
+   function updateNote(){const r=records.get(Number(select.value));show.disabled=!r?.analytics_available;note.textContent=!r?'Нет доступных розыгрышей':r.analytics_unlocked?'Аналитика уже открыта. Повторный просмотр не расходует лимит.':'При первом открытии используется 1 единица лимита.';}
+   async function loadPage(before){
+    const data=await api('/api/organizer/analytics/giveaways'+(before?'?before='+encodeURIComponent(before):''));if(!current())return;
+    if(loadedGrant!==null&&loadedGrant!==data.grant_id){throw Error('Пакет изменился. Откройте раздел заново.');}
+    loadedGrant=data.grant_id;used=data.used_draws;limit=data.draw_limit;cursor=data.next;
+    for(const r of data.rows)records.set(r.id,r);for(const r of records.values())r.analytics_available=r.analytics_unlocked||used<limit;
+    showLimit(used,limit);refreshOptions();loadMore.hidden=!cursor;loadMore.style.display=cursor?'':'none';
+   }
+   select.onchange=()=>{result.replaceChildren();updateNote();};period.onchange=()=>result.replaceChildren();
+   p.append(loadMore,show,result);
+   await loadPage();
+  }catch(e){if(current())p.textContent='Ошибка: '+e.message;}
  };
  const previous=window.loadProfile;
  if(typeof previous==='function')window.loadProfile=async function(...args){await previous.apply(this,args);document.getElementById('rgOrganizerAnalyticsEntry')?.remove();const s=document.getElementById('profileStats');if(!s||!window.RG_AUTH_TOKEN||window.RG_APP_MODE!=='organizer')return;const b=document.createElement('button');b.type='button';b.id='rgOrganizerAnalyticsEntry';b.className='secondary';b.textContent='Расширенная аналитика';b.onclick=()=>window.rgOpenOrganizerAnalytics();s.after(b);};

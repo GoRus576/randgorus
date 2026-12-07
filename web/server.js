@@ -2464,9 +2464,14 @@ app.post('/api/admin/organizer-access/:id/revoke',(req,res)=>{
 app.get('/api/organizer/access',(req,res)=>{
  const a=requireUser(req,res);if(!a)return;res.setHeader('Cache-Control','no-store');res.json({rows:organizerAccess.summary(a.userId),payments_connected:false,now_ms:Date.now()});
 });
+app.get('/api/organizer/analytics/giveaways',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;res.setHeader('Cache-Control','no-store');
+ try{res.json(organizerAccess.listGiveaways(a.userId,req.query.before===undefined?undefined:Number(req.query.before)));}catch(e){financeError(res,e);}
+});
 app.post('/api/organizer/analytics',(req,res)=>{
  const a=requireUser(req,res);if(!a)return;res.setHeader('Cache-Control','no-store');
- try{res.json(organizerAccess.analytics(a.userId,Number(req.body?.giveaway_id)));}catch(e){financeError(res,e);}
+ res.setHeader('Cache-Control','no-store');
+ try{res.json(organizerAccess.analytics(a.userId,Number(req.body?.giveaway_id),req.body?.days===undefined?30:req.body.days));}catch(e){financeError(res,e);}
 });
 app.get('/api/maintenance/status',(req,res)=>{
  if(!requireUser(req,res))return;res.setHeader('Cache-Control','no-store');res.json({active:['create','ads'].map(k=>maintenance.active(k)).filter(Boolean)});

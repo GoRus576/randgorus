@@ -73,14 +73,26 @@ const access=a.grant(grant,owner);
 eq(a.grant(grant,owner),{id:access.id,duplicate:true});
 deny(()=>a.grant({...grant,request_key:'qa-request-key-123457'},owner),409);
 deny(()=>a.analytics(admin,g3),404);
+const listBefore=a.listGiveaways(admin);eq(listBefore.rows.map(r=>r.id),[g2,g1]);eq(listBefore.used_draws,0);eq(listBefore.remaining_draws,1);eq(a.listGiveaways(admin,g2).rows.map(r=>r.id),[g1]);
+deny(()=>a.listGiveaways(target),403);deny(()=>a.listGiveaways(admin,0),400);
+deny(()=>a.analytics(admin,g1,8),400);eq(a.listGiveaways(admin).used_draws,0);
+const ts=t=>new Date(t).toISOString().slice(0,19).replace('T',' ');
+const metric=db.prepare('INSERT INTO giveaway_metrics(giveaway_id,event_type,user_id,created_at) VALUES(?,?,?,?)');
+metric.run(g1,'view',owner,ts(now-1000));metric.run(g1,'view',owner,ts(now-86400000));metric.run(g1,'view',target,ts(now-20*86400000));metric.run(g1,'join_click',target,ts(now-1000));metric.run(g1,'view',target,ts(now+86400000));metric.run(g3,'view',target,ts(now-1000));
+const seven=a.analytics(admin,g1,7);eq(seven.period.views,2);eq(seven.period.unique_viewers,1);eq(seven.period.join_clicks,1);eq(seven.daily.length,7);eq(seven.daily.reduce((sum,r)=>sum+r.views,0),2);eq(seven.remaining_draws,0);
+const thirty=a.analytics(admin,g1,30);eq(thirty.period.views,3);eq(thirty.period.unique_viewers,2);eq(thirty.used_draws,1);eq(a.analytics(admin,g1,90).daily.length,90);
+const unlocked=a.listGiveaways(admin);eq(unlocked.rows.map(r=>[r.id,r.analytics_available,r.analytics_unlocked]),[[g2,false,false],[g1,true,true]]);
+
 eq(a.analytics(admin,g1).used_draws,1);
 eq(a.analytics(admin,g1).used_draws,1);
 deny(()=>a.analytics(admin,g2),409);
 now+=21*86400000;
 deny(()=>a.analytics(admin,g1),403);
+deny(()=>a.listGiveaways(admin),403);
 const newGrant=a.grant({...grant,request_key:'qa-request-key-123458'},owner);
 a.revoke(newGrant.id,'QA revoke');
 deny(()=>a.analytics(admin,g1),403);
+deny(()=>a.listGiveaways(admin),403);
 console.log('Finance and organizer access: idempotency, refunds, limits, expiration and revocation OK');
 
 db.exec("CREATE TABLE rg_ad_placements(id INTEGER PRIMARY KEY,title TEXT,status TEXT,placement TEXT,starts_at TEXT,ends_at TEXT,region TEXT,target_url TEXT)");

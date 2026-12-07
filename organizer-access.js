@@ -43,12 +43,22 @@ export function createOrganizerAccess(db,now=()=>Date.now()){
  const result=db.prepare('UPDATE rg_organizer_access SET revoked_ms=?,revoke_reason=? WHERE id=? AND revoked_ms IS NULL AND ends_ms>?').run(now(),reason,id,now());
  if(!result.changes)fail('Действующий доступ не найден',404);
  });
- const analytics=db.transaction((uid,gid)=>{
+ const activeAccess=(uid,t=now())=>db.prepare("SELECT * FROM rg_organizer_access WHERE user_id=? AND feature='analytics' AND revoked_ms IS NULL AND starts_ms<=? AND ends_ms>? ORDER BY id DESC LIMIT 1").get(String(uid),t,t);
+ const listGiveaways=(uid,before=Number.MAX_SAFE_INTEGER)=>{
+  if(!idValid(before))fail('Некорректная страница');
+  const a=activeAccess(uid);if(!a)fail('Доступ к расширенной аналитике не активен',403);
+  const used=db.prepare('SELECT COUNT(*) n FROM rg_organizer_access_usage WHERE grant_id=?').get(a.id).n;
+  const rows=db.prepare(`SELECT g.id,g.title,g.status,g.end_date,g.end_time,EXISTS(SELECT 1 FROM rg_organizer_access_usage u WHERE u.grant_id=? AND u.giveaway_id=g.id) analytics_unlocked FROM giveaways g WHERE g.organizer_id=? AND g.id<? ORDER BY g.id DESC LIMIT 51`).all(a.id,String(uid),before);
+  const page=rows.slice(0,50).map(r=>({...r,analytics_unlocked:!!r.analytics_unlocked,analytics_available:!!r.analytics_unlocked||used<a.draw_limit}));
+  return {rows:page,next:rows.length>50?page[page.length-1].id:null,grant_id:a.id,used_draws:used,draw_limit:a.draw_limit,remaining_draws:Math.max(0,a.draw_limit-used),ends_ms:a.ends_ms};
+ };
+ const analytics=db.transaction((uid,gid,days=30)=>{
+ if(![7,30,90].includes(days))fail('Выберите период: 7, 30 или 90 дней');
  uid=String(uid);if(!idValid(gid))fail('Некорректный розыгрыш');
  const g=db.prepare('SELECT id,title,status FROM giveaways WHERE id=? AND organizer_id=?').get(gid,uid);
  if(!g)fail('Розыгрыш не найден',404);
  const t=now();
- const a=db.prepare("SELECT * FROM rg_organizer_access WHERE user_id=? AND feature='analytics' AND revoked_ms IS NULL AND starts_ms<=? AND ends_ms>? ORDER BY id DESC LIMIT 1").get(uid,t,t);
+ const a=activeAccess(uid,t);
  if(!a)fail('Доступ к расширенной аналитике не активен',403);
  const exists=db.prepare('SELECT 1 FROM rg_organizer_access_usage WHERE grant_id=? AND giveaway_id=?').get(a.id,gid);
  const count=db.prepare('SELECT COUNT(*) n FROM rg_organizer_access_usage WHERE grant_id=?').get(a.id).n;
@@ -56,8 +66,18 @@ export function createOrganizerAccess(db,now=()=>Date.now()){
  if(!exists)db.prepare('INSERT INTO rg_organizer_access_usage VALUES(?,?,?)').run(a.id,gid,t);
  const totals=db.prepare("SELECT COUNT(CASE WHEN event_type='view' THEN 1 END) recorded_views,COUNT(DISTINCT CASE WHEN event_type='view' AND user_id<>'' THEN user_id END) unique_viewers FROM giveaway_metrics WHERE giveaway_id=?").get(gid);
  const participants=db.prepare('SELECT COUNT(*) n FROM giveaway_participants WHERE giveaway_id=?').get(gid).n;
- const daily=db.prepare("SELECT date(created_at,'+3 hours') day,COUNT(*) views FROM giveaway_metrics WHERE giveaway_id=? AND event_type='view' GROUP BY day ORDER BY day DESC LIMIT 30").all(gid);
- return {giveaway:g,...totals,participants,daily,used_draws:count+(exists?0:1),draw_limit:a.draw_limit,ends_ms:a.ends_ms};
+ const today=new Date(t+10800000).toISOString().slice(0,10);
+ const startDay=new Date(Date.parse(today+'T00:00:00Z')-(days-1)*86400000).toISOString().slice(0,10);
+ const from=new Date(Date.parse(startDay+'T00:00:00+03:00')).toISOString().slice(0,19).replace('T',' ');
+ const until=new Date(t).toISOString().slice(0,19).replace('T',' ');
+ const metrics=db.prepare(`SELECT COUNT(CASE WHEN event_type='view' THEN 1 END) views,COUNT(DISTINCT CASE WHEN event_type='view' AND user_id<>'' THEN user_id END) unique_viewers,COUNT(CASE WHEN event_type='join_click' THEN 1 END) join_clicks,COUNT(CASE WHEN event_type='join' THEN 1 END) recorded_joins FROM giveaway_metrics WHERE giveaway_id=? AND created_at>=? AND created_at<=?`).get(gid,from,until);
+ const registered=db.prepare('SELECT COUNT(*) n FROM giveaway_participants WHERE giveaway_id=? AND created_at>=? AND created_at<=?').get(gid,from,until).n;
+ const dailyMetrics=db.prepare(`SELECT date(created_at,'+3 hours') day,COUNT(CASE WHEN event_type='view' THEN 1 END) views,COUNT(CASE WHEN event_type='join_click' THEN 1 END) join_clicks FROM giveaway_metrics WHERE giveaway_id=? AND created_at>=? AND created_at<=? GROUP BY day`).all(gid,from,until);
+ const dailyJoins=db.prepare("SELECT date(created_at,'+3 hours') day,COUNT(*) joins FROM giveaway_participants WHERE giveaway_id=? AND created_at>=? AND created_at<=? GROUP BY day").all(gid,from,until);
+ const byDay=new Map(dailyMetrics.map(r=>[r.day,r])),byJoin=new Map(dailyJoins.map(r=>[r.day,r.joins]));
+ const daily=Array.from({length:days},(_,i)=>{const day=new Date(Date.parse(startDay+'T00:00:00Z')+i*86400000).toISOString().slice(0,10);return {day,views:byDay.get(day)?.views||0,join_clicks:byDay.get(day)?.join_clicks||0,joins:byJoin.get(day)||0};});
+ const used=count+(exists?0:1);
+ return {giveaway:g,...totals,participants,daily,period:{days,start_day:startDay,end_day:today,...metrics,registered_joins:registered},used_draws:used,draw_limit:a.draw_limit,remaining_draws:Math.max(0,a.draw_limit-used),ends_ms:a.ends_ms};
  });
- return {summary,list,grant:(b,a)=>grant.immediate(b,a),revoke:(...a)=>revoke.immediate(...a),analytics:(...a)=>analytics.immediate(...a)};
+ return {summary,list,listGiveaways,grant:(b,a)=>grant.immediate(b,a),revoke:(...a)=>revoke.immediate(...a),analytics:(...a)=>analytics.immediate(...a)};
 }

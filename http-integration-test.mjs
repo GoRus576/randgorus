@@ -132,6 +132,32 @@ try{
    VALUES('QA promotion fixture','QA terms','QA prize','2099-01-01','12:00',1,'pending','Доставка','100','auto',180,'https://max.ru/qa-only',123)`).run().lastInsertRowid);
   fixture.prepare("UPDATE giveaways SET image_url=?,image_path=?,image_mime='image/jpeg',image_ai_version='manual-crop-v1',image_ai_processed_at=datetime('now') WHERE id=?").run('/api/giveaways/'+gid+'/image',gid+'.jpg',gid);
  }finally{fixture.close();}
+ const extraFixture=new Database(path.join(work,'qa.db'));
+ let ownSecond,foreign;
+ try{
+  ownSecond=Number(extraFixture.prepare("INSERT INTO giveaways(title,status,organizer_id) VALUES('QA second','pending','100')").run().lastInsertRowid);
+  foreign=Number(extraFixture.prepare("INSERT INTO giveaways(title,status,organizer_id) VALUES('QA foreign','pending','200')").run().lastInsertRowid);
+ }finally{extraFixture.close();}
+ await call('/api/organizer/analytics/giveaways',401);
+ await call('/api/organizer/analytics/giveaways',403,manager);
+ await call('/api/organizer/analytics/giveaways',403,owner);
+ const tariffId=finance.tariffs[0].id;
+ const grantBody={user_id:'100',tariff_id:tariffId,draw_limit:1,reason:'QA package',request_key:'qa-organizer-http-001',confirmed:true};
+ await call('/api/admin/organizer-access',403,manager,grantBody);
+ const grant=await call('/api/admin/organizer-access',200,owner,grantBody);
+ assert.equal((await call('/api/admin/organizer-access',200,owner,grantBody)).duplicate,true);
+ const ownList=await call('/api/organizer/analytics/giveaways',200,owner);
+ assert.deepEqual(ownList.rows.map(r=>r.id),[ownSecond,gid]);assert.equal(ownList.used_draws,0);
+ await call('/api/organizer/analytics/giveaways?before=0',400,owner);
+ await call('/api/organizer/analytics',404,owner,{giveaway_id:foreign,days:7});
+ await call('/api/organizer/analytics',400,owner,{giveaway_id:gid,days:8});
+ const stat=await call('/api/organizer/analytics',200,owner,{giveaway_id:gid,days:7});assert.equal(stat.daily.length,7);assert.equal(stat.used_draws,1);assert.equal(stat.remaining_draws,0);
+ const longer=await call('/api/organizer/analytics',200,owner,{giveaway_id:gid,days:90});assert.equal(longer.daily.length,90);assert.equal(longer.used_draws,1);
+ const usedList=await call('/api/organizer/analytics/giveaways',200,owner);assert.deepEqual(usedList.rows.map(r=>[r.id,r.analytics_available]),[[ownSecond,false],[gid,true]]);
+ await call('/api/organizer/analytics',409,owner,{giveaway_id:ownSecond,days:30});
+ await call('/api/admin/organizer-access/'+grant.id+'/revoke',200,owner,{reason:'QA revoke',confirmed:true});
+ await call('/api/organizer/analytics/giveaways',403,owner);
+ await call('/api/organizer/analytics',403,owner,{giveaway_id:gid,days:7});
  const now=Date.now(),body={giveaway_id:gid,starts_ms:now-1000,ends_ms:now+3600000,advertiser:'QA only',erid:'QA_only',request_key:'qa-promotion-request-001',confirmed:true};
  await call('/api/admin/giveaway-promotion',401);
  await call('/api/admin/giveaway-promotion',403,manager);
