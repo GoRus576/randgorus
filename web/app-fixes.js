@@ -2998,3 +2998,55 @@ window.loadAdminAdvertising=async function(){
  window.openFeedback=()=>list(window.openProfileWindow('Обратная связь','feedback'),false);
  window.loadAdminFeedback=()=>list(document.getElementById('adminWindowContent'),true);
 })();
+
+(function(){
+ const add=(p,t,tag='p')=>{const el=document.createElement(tag);el.textContent=t;p.append(el);return el;};
+ const req=async(url,body)=>{const r=await fetch(url,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Ошибка жалобы');return d;};
+ const btn=(p,t,fn)=>{const b=add(p,t,'button');b.type='button';b.className='secondary';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){showNotice(e.message);}finally{b.disabled=false;}};return b;};
+ const reasons={scam:'Похоже на обман',forbidden:'Запрещённый приз',rules:'Нарушены условия',channel:'Проблема с каналом',prize_not_received:'Приз не получен',other:'Другая причина',web:'Жалоба из Mini App'};
+ const outcomes={confirmed:'Нарушение подтверждено',not_confirmed:'Нарушение не подтверждено',insufficient:'Недостаточно сведений'};
+ const text=(p,v)=>{const el=add(p,v);el.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';return el;};
+ function selectField(p,title,options){const l=add(p,title,'label'),el=document.createElement('select');el.setAttribute('aria-label',title);l.append(el);for(const [v,t] of Object.entries(options)){const o=add(el,t,'option');o.value=v;}return el;}
+ window.reportGiveaway=async id=>{
+  await window.rgAuthReady;if(!window.RG_AUTH_TOKEN)return showNotice('Откройте приложение через MAX');
+  document.getElementById('modal')?.classList.remove('show');
+  const p=window.openProfileWindow('Жалоба на розыгрыш','report_form');if(!p)return;p.replaceChildren();
+  add(p,'Розыгрыш №'+Number(id),'h3');add(p,'Укажите причину. Жалоба не блокирует организатора автоматически.');
+  const select=selectField(p,'Причина',Object.fromEntries(Object.entries(reasons).filter(([k])=>k!=='web')));
+  const l=add(p,'Описание','label'),input=document.createElement('textarea');input.maxLength=1000;input.rows=4;l.append(input);
+  add(p,'Не указывайте пароли, банковские реквизиты или лишние персональные данные.');
+  btn(p,'Отправить жалобу',async()=>{
+   if(!confirm('Отправить жалобу на проверку?'))return;
+   input.disabled=select.disabled=true;
+   try{const r=await req('/api/giveaways/'+Number(id)+'/report',{reason_code:select.value,reason_text:input.value});if(p.dataset.section==='report_form'){p.replaceChildren();add(p,r.message,'h3');add(p,'Номер жалобы: '+r.id);btn(p,'Мои жалобы',()=>window.rgOpenMyReports());}}finally{input.disabled=select.disabled=false;}
+  });
+ };
+ async function list(p,staff,filter=staff?'open':'all',before){
+  if(!p)return;const panel=document.createElement('div');p.replaceChildren(panel);panel.textContent='Загрузка…';
+  const current=()=>panel.isConnected&&(staff?p.dataset.loader==='loadAdminReports':p.dataset.section==='my_reports');
+  try{
+   const d=await req((staff?'/api/admin/reports':'/api/reports/mine')+'?status='+filter+(before?'&before='+before:''));if(!current())return;panel.replaceChildren();
+   add(panel,staff?'Жалобы пользователей':'Мои жалобы','h3');if(staff)add(panel,'Решение по жалобе не снимает розыгрыш с публикации и не блокирует организатора. Для санкций требуются отдельные права.');
+   const filters=add(panel,'','div');for(const [v,t] of [['open','Открытые'],['closed','Рассмотренные'],['all','Все']]){const b=btn(filters,t,()=>list(p,staff,v));b.setAttribute('aria-pressed',String(filter===v));}
+   if(!d.rows.length)add(panel,'Жалоб нет.');
+   for(const r of d.rows){
+    const c=add(panel,'','div');c.className='admin-item';add(c,'№ '+r.id+' · '+(r.title||'Розыгрыш №'+r.giveaway_id),'h4');add(c,reasons[r.reason_code]||r.reason_code);text(c,r.reason_text);add(c,r.created_at+' UTC · '+(r.status==='closed'?'Рассмотрена':'Ожидает проверки'));
+    if(staff){add(c,'Розыгрыш №'+r.giveaway_id+' · организатор '+r.organizer_id);add(c,'Автор жалобы: '+r.user_id);}
+    if(r.status==='closed'){add(c,r.outcome?outcomes[r.outcome]:'Закрыта до введения журнала решений','b');if(r.explanation)text(c,r.explanation);}
+    if(staff&&r.status!=='closed'){
+     const choice=selectField(c,'Решение по жалобе № '+r.id,outcomes),l=add(c,'Пояснение (видно автору жалобы)','label'),input=document.createElement('textarea');input.maxLength=1000;input.rows=3;l.append(input);
+     btn(c,'Зафиксировать решение',async()=>{if(input.value.trim().length<5)throw Error('Укажите пояснение');if(!confirm('Зафиксировать решение и закрыть жалобу? Изменить его после этого нельзя.'))return;await req('/api/admin/reports/'+r.id+'/close',{outcome:choice.value,explanation:input.value,confirmed:true});if(current())await list(p,true,filter);});
+    }
+   }
+   if(before)btn(panel,'К началу',()=>list(p,staff,filter));if(d.next_before)btn(panel,'Следующая страница',()=>list(p,staff,filter,d.next_before));btn(panel,'Обновить',()=>list(p,staff,filter,before));
+  }catch(e){if(current())panel.textContent=e.message;}
+ }
+ window.loadAdminReports=()=>list(document.getElementById('adminWindowContent'),true);
+ window.rgOpenMyReports=()=>list(window.openProfileWindow('Мои жалобы','my_reports'),false);
+ const previous=window.loadProfile;
+ if(typeof previous==='function')window.loadProfile=async function(...args){
+  await previous.apply(this,args);document.getElementById('rgMyReportsEntry')?.remove();
+  const anchor=document.getElementById('profileStats');if(!anchor||!window.RG_AUTH_TOKEN)return;
+  const b=document.createElement('button');b.type='button';b.id='rgMyReportsEntry';b.className='secondary';b.textContent='Мои жалобы';b.onclick=()=>window.rgOpenMyReports();anchor.after(b);
+ };
+})();

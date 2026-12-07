@@ -405,6 +405,30 @@ try{
  await call('/api/giveaways',403,owner,{...createBody,create_request_key:crypto.randomUUID()});
  await call('/api/admin/giveaways/'+made.id+'/status',409,owner,{status:'active'});
  await call('/api/admin/extra-channel-drafts/'+made.id+'/revoke',200,owner,{confirmed:true});
+ // A synthetic foreign contest enables the actual complainant routes, without MAX publication.
+ const rf=new Database(path.join(work,'qa.db'));let reported;
+ try{
+  reported=Number(rf.prepare("INSERT INTO giveaways(title,description,prize,end_date,end_time,winners_count,status,delivery_type,organizer_id,winner_mode,timezone_offset,channel_url,channel_chat_id,image_url,image_path,image_mime,image_ai_version,image_ai_processed_at) VALUES('QA report fixture','QA terms','QA prize','2099-01-01','12:00',1,'pending','Доставка','200','auto',180,'https://max.ru/qa-report',-102,'/api/giveaways/qa/image','qa-report.jpg','image/jpeg','manual-crop-v1',datetime('now'))").run().lastInsertRowid);
+  rf.prepare("UPDATE giveaways SET image_url=?,image_path=? WHERE id=?").run("/api/giveaways/"+reported+"/image",reported+".jpg",reported);
+  rf.prepare("UPDATE giveaways SET status='active' WHERE id=?").run(reported);
+ }finally{rf.close();}
+ const reportRoute='/api/giveaways/'+reported+'/report';
+ await call(reportRoute,401,null,{reason_code:'rules'});
+ await call(reportRoute,400,owner,{reason_code:'invalid'});
+ await call('/api/giveaways/'+gid+'/report',403,owner,{reason_code:'rules'});
+ const complaint=await call(reportRoute,200,owner,{reason_code:'prize_not_received',reason_text:'QA private complaint'});
+ assert.equal((await call(reportRoute,200,owner,{reason_code:'rules'})).id,complaint.id);
+ const mine=await call('/api/reports/mine',200,owner);assert.equal(mine.rows.length,1);assert.ok(!('organizer_id' in mine.rows[0]));
+ await call('/api/reports/mine',403,manager);
+ const closeRoute='/api/admin/reports/'+complaint.id+'/close';
+ await call(closeRoute,400,manager,{});
+ const decision={outcome:'confirmed',explanation:'QA evidence confirmed',confirmed:true};
+ await call(closeRoute,200,manager,decision);
+ assert.equal((await call(closeRoute,200,manager,decision)).duplicate,true);
+ await call(closeRoute,409,manager,{...decision,outcome:'not_confirmed'});
+ assert.equal((await call('/api/reports/mine',200,owner)).rows[0].outcome,'confirmed');
+ assert.equal((await call('/api/admin/reports?status=closed',200,owner)).rows[0].id,complaint.id);
+ assert.equal((await call('/api/giveaways/'+reported,200,owner)).status,'active');
  await call('/api/auth/logout',200,manager,{});
  await call('/api/auth/session',401,manager);
  const another=(await login(100)).token;

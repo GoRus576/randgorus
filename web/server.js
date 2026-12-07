@@ -15,6 +15,7 @@ import { queueDrawNotifications } from '../giveaway-notifications.js';
 import { createFinance } from '../finance.js';
 import { createPaymentSandbox } from '../payment-sandbox.js';
 import { createSupportTickets } from '../support-tickets.js';
+import { createGiveawayReports } from '../giveaway-reports.js';
 import { createOrganizerAccess } from '../organizer-access.js';
 import { createMaintenance } from '../maintenance.js';
 import { validMaxId, confirmedChannelOwner } from '../channel-ownership.js';
@@ -792,20 +793,9 @@ function cleanForMessage(value, max = 1000) {
   return String(value || '').replace(/[<>]/g, '').trim().slice(0, max);
 }
 
-function saveGiveawayReport(giveawayId, userId, reasonText) {
-  const gid = Number(giveawayId), uid = String(userId || ''), text = cleanForMessage(reasonText || 'Жалоба без уточнения', 1000);
-  if (!Number.isInteger(gid) || gid <= 0 || !/^\d+$/.test(uid)) return { ok: false, message: 'Не удалось сохранить жалобу' };
-  const g = db.prepare('SELECT id,title,status,organizer_id FROM giveaways WHERE id=?').get(gid);
-  if (!g || !['active','finished','completed'].includes(String(g.status))) return { ok: false, message: 'Розыгрыш недоступен для жалобы' };
-  if (String(g.organizer_id || '') === uid) return { ok: false, message: 'Организатор не может жаловаться на свой розыгрыш' };
-  const duplicate = db.prepare("SELECT 1 FROM giveaway_reports WHERE giveaway_id=? AND user_id=? AND created_at>=datetime('now','-1 day') LIMIT 1").get(gid, uid);
-  if (duplicate) return { ok: true, duplicate: true, message: 'Ваша жалоба уже принята' };
-  const r = db.prepare("INSERT INTO giveaway_reports(giveaway_id,user_id,reason_code,reason_text,status) VALUES(?,?,?,?,'new')").run(gid, uid, 'web', text);
-  recordGiveawayMetric(gid, 'report', uid);
-  recordGiveawayEvent(gid, 'reported', uid, { source: 'mini_app', reason_text: text });
-  enqueueNotification('report:web:' + gid + ':' + Number(r.lastInsertRowid), ADMIN_ID, '⚠️ ЖАЛОБА НА РОЗЫГРЫШ\n\nID: ' + gid + '\n🎁 ' + cleanForMessage(g.title, 200) + '\n👤 Пользователь: ' + uid + '\nПричина: ' + text, 'plain');
-  return { ok: true, message: 'Жалоба принята. Модератор проверит розыгрыш' };
-}
+const reports=createGiveawayReports(db,{notify:enqueueNotification,event:recordGiveawayEvent,metric:recordGiveawayMetric,audit:(...a)=>moderators.audit(...a),owner:ADMIN_ID,ready:publicReadyGiveaway});
+const reportError=(res,e)=>res.status(e.status||500).json({error:e.status?e.message:'Ошибка жалобы'});
+const reportPage=req=>req.query.before===undefined?undefined:Number(req.query.before);
 
 async function publishGiveawayToMainChannelWeb(giveawayId) {
   const gid = Number(giveawayId);
@@ -1235,13 +1225,13 @@ app.post('/api/giveaways/:id/join', async (req, res) => {
   }
 });
 
-app.post('/api/giveaways/:id/report', (req, res) => {
-  const s = requireUser(req, res); if (!s) return;
-  const reason = String(req.body?.reason || req.body?.reason_text || '').trim().slice(0, 1000);
-  if (!reason) return res.status(400).json({ error: 'Выберите или напишите причину жалобы' });
-  const result = saveGiveawayReport(Number(req.params.id), s.userId, reason);
-  if (!result.ok) return res.status(400).json({ error: result.message });
-  res.json({ success: true, duplicate: !!result.duplicate, message: result.message });
+app.post('/api/giveaways/:id/report',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ try{const r=reports.create(Number(req.params.id),a.userId,req.body?.reason_code||'other',req.body?.reason_text??req.body?.reason??'');res.json({...r,success:true});}catch(e){reportError(res,e);}
+});
+app.get('/api/reports/mine',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ try{res.json(reports.list(a.userId,false,req.query.status||'all',reportPage(req)));}catch(e){reportError(res,e);}
 });
 
 app.get('/api/giveaways/:id/stats', (req, res) => {
@@ -1614,36 +1604,13 @@ app.get('/api/admin/summary', (req, res) => {
   res.json({ users, total, pending, active, suspended, completed, participants, reports_open, feedback_open, notifications_pending, notifications_failed, data_deletion_pending });
 });
 
-app.get('/api/admin/reports', (req, res) => {
-  const actor=requireRight(req,res,'reports');if(!actor)return;
-  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
-  const offset = Math.max(0, Math.min(1_000_000, Number(req.query.offset) || 0));
-  const rows = db.prepare(`SELECT r.id,r.giveaway_id,r.user_id,r.reason_code,r.reason_text,r.status,r.created_at,
-      g.title,g.prize,g.status giveaway_status,g.organizer_id,u.first_name reporter_name,u.max_profile_url reporter_profile_url
-    FROM giveaway_reports r
-    LEFT JOIN giveaways g ON g.id=r.giveaway_id
-    LEFT JOIN users u ON u.max_user_id=r.user_id
-    WHERE r.status<>'closed'
-    ORDER BY r.created_at DESC,r.id DESC LIMIT ? OFFSET ?`).all(limit + 1, offset);
-  const hasMore = rows.length > limit;
-  const page = rows.slice(0, limit);
-  res.setHeader('X-RandGoRus-Has-More', hasMore ? '1' : '0');
-  res.setHeader('X-RandGoRus-Next-Offset', String(offset + page.length));
-  res.setHeader('Cache-Control', 'no-store');
-  res.json(page);
+app.get('/api/admin/reports',(req,res)=>{
+ const a=requireRight(req,res,'reports');if(!a)return;
+ try{res.json(reports.list(a.userId,true,req.query.status||'open',reportPage(req)));}catch(e){reportError(res,e);}
 });
-
-app.post('/api/admin/reports/:id/close', (req, res) => {
-  const actor=requireRight(req,res,'reports');if(!actor)return;
-  const id = Number(req.params.id);
-  const row = db.prepare('SELECT id,giveaway_id,user_id,reason_text,status FROM giveaway_reports WHERE id=?').get(id);
-  if (!row) return res.status(404).json({ error: 'Жалоба не найдена' });
-  if (String(row.status) === 'closed') return res.json({ success: true, already_closed: true });
-  db.transaction(()=>{
-    const r=db.prepare("UPDATE giveaway_reports SET status='closed' WHERE id=? AND status<>'closed'").run(id);
-    if(r.changes){recordGiveawayEvent(row.giveaway_id,'report_closed',actor.userId,{report_id:id,user_id:row.user_id,reason_text:row.reason_text});moderators.audit(actor.userId,String(id),'report_close');}
-  }).immediate();
-  res.json({ success: true });
+app.post('/api/admin/reports/:id/close',(req,res)=>{
+ const a=requireRight(req,res,'reports');if(!a)return;
+ try{res.json(reports.resolve(Number(req.params.id),a.userId,req.body||{}));}catch(e){reportError(res,e);}
 });
 
 app.get('/api/admin/feedback',(req,res)=>{
@@ -1880,6 +1847,7 @@ app.delete('/api/admin/giveaways/:id', (req, res) => {
     const winners = Number(db.prepare('SELECT COUNT(*) count FROM giveaway_winners WHERE giveaway_id=?').get(id)?.count || 0);
     const draws = Number(db.prepare('SELECT COUNT(*) count FROM giveaway_draws WHERE giveaway_id=?').get(id)?.count || 0);
     if (participants > 0 || winners > 0 || draws > 0) return { ok: false, reason: 'history' };
+    if(db.prepare('SELECT 1 FROM giveaway_reports WHERE giveaway_id=? LIMIT 1').get(id))return {ok:false,reason:'reports'};
     recordGiveawayEvent(id, 'deleted', actor.userId, { source: 'web_admin', previous_status: String(existing.status || ''), organizer_id: String(existing.organizer_id || '') });
     db.prepare('DELETE FROM chat_messages WHERE giveaway_id=?').run(id);
     db.prepare('DELETE FROM giveaway_winners WHERE giveaway_id=?').run(id);
@@ -1891,6 +1859,7 @@ app.delete('/api/admin/giveaways/:id', (req, res) => {
   });
   const deleted = tx.immediate();
   if (!deleted.ok) {
+    if(deleted.reason==='reports')return res.status(409).json({error:'Розыгрыш с жалобами удалять нельзя. Сохраните историю рассмотрения'});
     if(deleted.reason==='forbidden')return res.status(403).json({error:'Можно удалять только новые или отклонённые заявки без истории'});
     if (deleted.reason === 'missing') return res.status(404).json({ error: 'Розыгрыш не найден' });
     return res.status(409).json({ error: 'Розыгрыш с историей участия удалять нельзя. Снимите его с публикации — участники и протокол останутся сохранены' });

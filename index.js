@@ -10,6 +10,7 @@ import { initializeDatabase } from './db-schema.js';
 import { createMaintenance } from './maintenance.js';
 import { createPromotions } from './promotions.js';
 import { createNotificationQueue, deliverWithDeadline } from './notification-queue.js';
+import { createGiveawayReports, REPORT_REASONS } from './giveaway-reports.js';
 import { queueDrawNotifications, queueManualDrawReminder } from './giveaway-notifications.js';
 import { validMaxId, confirmedChannelOwner, inspectOwnedChannel } from './channel-ownership.js';
 import { commitmentForActivation, computeDrawOutcome, DRAW_PROTOCOL_VERSION } from './draw-proof.js';
@@ -451,14 +452,6 @@ const REJECT_REASONS = {
   other: 'Другая причина'
 };
 
-const REPORT_REASONS = {
-  scam: 'Похоже на обман',
-  forbidden: 'Запрещённый приз',
-  rules: 'Нарушены условия',
-  channel: 'Проблема с каналом',
-  other: 'Другая причина'
-};
-
 function reasonLabel(map, code, fallback = 'Не указано') {
   return map[String(code || '')] || String(fallback || 'Не указано');
 }
@@ -504,23 +497,10 @@ function giveawayStats(giveawayId) {
   };
 }
 
-function saveGiveawayReport(giveawayId, userId, reasonCode, reasonText = '') {
-  const gid = Number(giveawayId);
-  const uid = String(userId || '');
-  const code = String(reasonCode || '').slice(0, 40);
-  const text = String(reasonText || reasonLabel(REPORT_REASONS, code)).trim().slice(0, 1000);
-  if (!Number.isInteger(gid) || gid <= 0 || !/^\d+$/.test(uid) || !code) return { ok: false, message: 'Не удалось сохранить жалобу.' };
-  const g = db.prepare('SELECT id,title,organizer_id,status FROM giveaways WHERE id=?').get(gid);
-  if (!g || !['active','finished','completed'].includes(String(g.status))) return { ok: false, message: 'Этот розыгрыш сейчас недоступен для жалобы.' };
-  if (String(g.organizer_id || '') === uid) return { ok: false, message: 'Организатор не может жаловаться на свой розыгрыш.' };
-  const duplicate = db.prepare("SELECT 1 FROM giveaway_reports WHERE giveaway_id=? AND user_id=? AND created_at>=datetime('now','-1 day') LIMIT 1").get(gid, uid);
-  if (duplicate) return { ok: true, duplicate: true, message: '⚠️ Ваша жалоба уже принята. Модератор её увидит.' };
-  const r = db.prepare("INSERT INTO giveaway_reports(giveaway_id,user_id,reason_code,reason_text,status) VALUES(?,?,?,?, 'new')").run(gid, uid, code, text || reasonLabel(REPORT_REASONS, code));
-  recordGiveawayMetric(gid, 'report', uid);
-  recordGiveawayEvent(gid, 'reported', uid, { reason_code: code, reason_text: text });
-  enqueueNotification('report:' + gid + ':' + Number(r.lastInsertRowid), ADMIN_ID, `⚠️ <b>ЖАЛОБА НА РОЗЫГРЫШ</b>\n\nID: ${gid}\n🎁 ${escapeHtml(g.title || 'Розыгрыш')}\n👤 Пользователь: ${escapeHtml(uid)}\nПричина: ${escapeHtml(text || reasonLabel(REPORT_REASONS, code))}`);
-  processNotificationOutbox().catch(e => console.error('Report notify outbox:', e.message));
-  return { ok: true, message: '✅ Жалоба принята. Модератор проверит розыгрыш.' };
+const reports=createGiveawayReports(db,{notify:enqueueNotification,event:recordGiveawayEvent,metric:recordGiveawayMetric,owner:ADMIN_ID,ready:giveawayReadyForPublication});
+function saveGiveawayReport(giveawayId,userId,reasonCode,reasonText=''){
+ try{const r=reports.create(Number(giveawayId),userId,reasonCode,reasonText);processNotificationOutbox().catch(e=>console.error('Report notify outbox:',e.message));return r;}
+ catch(e){return {ok:false,message:e.status?e.message:'Не удалось сохранить жалобу'};}
 }
 
 async function publishGiveawayToMainChannel(giveawayId) {
@@ -1788,8 +1768,8 @@ bot.action('connect_channel_help', async ctx => {
 
 bot.action(/^report_(\d+)$/, async ctx => {
   const id = Number(ctx.match[1]), uid = getUserId(ctx);
-  const g = db.prepare('SELECT id,title,status,organizer_id FROM giveaways WHERE id=?').get(id);
-  if (!g || !['active','finished','completed'].includes(String(g.status))) return ctx.reply('❌ Розыгрыш недоступен для жалобы.');
+  const g = db.prepare('SELECT * FROM giveaways WHERE id=?').get(id);
+  if (!g || !giveawayReadyForPublication(g) || !['active','finished','completed'].includes(String(g.status))) return ctx.reply('❌ Розыгрыш недоступен для жалобы.');
   if (String(g.organizer_id || '') === String(uid)) return ctx.reply('⚠️ Организатор не может жаловаться на свой розыгрыш.');
   await ctx.reply(`⚠️ <b>ЖАЛОБА НА РОЗЫГРЫШ</b>
 
@@ -1800,12 +1780,13 @@ bot.action(/^report_(\d+)$/, async ctx => {
     [Keyboard.button.callback('🔞 Запрещённый приз', `report_reason_${id}_forbidden`)],
     [Keyboard.button.callback('📋 Нарушены условия', `report_reason_${id}_rules`)],
     [Keyboard.button.callback('📢 Проблема с каналом', `report_reason_${id}_channel`)],
+    [Keyboard.button.callback('🎁 Приз не получен', `report_reason_${id}_prize_not_received`)],
     [Keyboard.button.callback('✍️ Другая причина', `report_reason_${id}_other`)],
     [Keyboard.button.callback('↩️ К розыгрышу', `open_giveaway_${id}`)]
   ])] });
 });
 
-bot.action(/^report_reason_(\d+)_(scam|forbidden|rules|channel|other)$/, async ctx => {
+bot.action(/^report_reason_(\d+)_(scam|forbidden|rules|channel|prize_not_received|other)$/, async ctx => {
   const id = Number(ctx.match[1]), code = String(ctx.match[2]), uid = getUserId(ctx);
   if (code === 'other') {
     createStates.set(uid, { step: 'report_custom', giveaway_id: id });
@@ -1981,7 +1962,7 @@ bot.action(/^admin_delete_sync_(\d+)$/,async ctx=>{
   const id=Number(ctx.match[1]);
   const g=db.prepare('SELECT id FROM giveaways WHERE id=?').get(id);if(!g)return ctx.reply('❌ Розыгрыш не найден.');
   const history=Number(db.prepare('SELECT COUNT(*) c FROM giveaway_participants WHERE giveaway_id=?').get(id)?.c||0)+Number(db.prepare('SELECT COUNT(*) c FROM giveaway_winners WHERE giveaway_id=?').get(id)?.c||0)+Number(db.prepare('SELECT COUNT(*) c FROM giveaway_draws WHERE giveaway_id=?').get(id)?.c||0);
-  if(history>0)return ctx.reply('⚠️ Розыгрыш с историей участия удалять нельзя. Снимите его с публикации — история останется сохранена.');
+  if(history>0||db.prepare('SELECT 1 FROM giveaway_reports WHERE giveaway_id=? LIMIT 1').get(id))return ctx.reply('⚠️ Розыгрыш с историей участия или жалобами удалять нельзя. Снимите его с публикации — история останется сохранена.');
   await ctx.reply('🗑️ Удалить розыгрыш без истории участия? Это действие нельзя отменить.',{attachments:[Keyboard.inlineKeyboard([[Keyboard.button.callback('🗑️ ДА, УДАЛИТЬ',`admin_delete_confirm_${id}`)],[Keyboard.button.callback('↩️ Отмена',`admin_manage_sync_${id}`)]])]});
 });
 bot.action(/^admin_delete_confirm_(\d+)$/,async ctx=>{
@@ -1991,6 +1972,7 @@ bot.action(/^admin_delete_confirm_(\d+)$/,async ctx=>{
     const existing=db.prepare('SELECT id,status,organizer_id FROM giveaways WHERE id=?').get(id);if(!existing)return{ok:false,reason:'missing'};
     const history=Number(db.prepare('SELECT COUNT(*) c FROM giveaway_participants WHERE giveaway_id=?').get(id)?.c||0)+Number(db.prepare('SELECT COUNT(*) c FROM giveaway_winners WHERE giveaway_id=?').get(id)?.c||0)+Number(db.prepare('SELECT COUNT(*) c FROM giveaway_draws WHERE giveaway_id=?').get(id)?.c||0);
     if(history>0)return{ok:false,reason:'history'};
+    if(db.prepare('SELECT 1 FROM giveaway_reports WHERE giveaway_id=? LIMIT 1').get(id))return{ok:false,reason:'history'};
     recordGiveawayEvent(id,'deleted',ADMIN_ID,{source:'max_bot',previous_status:String(existing.status||''),organizer_id:String(existing.organizer_id||'')});
     db.prepare('DELETE FROM chat_messages WHERE giveaway_id=?').run(id);db.prepare('DELETE FROM giveaway_winners WHERE giveaway_id=?').run(id);db.prepare('DELETE FROM giveaway_participants WHERE giveaway_id=?').run(id);db.prepare('DELETE FROM giveaway_draws WHERE giveaway_id=?').run(id);db.prepare('DELETE FROM giveaways WHERE id=?').run(id);return{ok:true};
   });
@@ -2088,7 +2070,7 @@ async function sendAdminReportsPage(ctx, offset = 0) {
   for (const [i, r] of page.entries()) {
     const row = [];
     if (Number(r.giveaway_id)) row.push(Keyboard.button.callback(`👀 ${safeOffset + i + 1}. Розыгрыш`, `admin_manage_sync_${Number(r.giveaway_id)}`));
-    row.push(Keyboard.button.callback('✅ Закрыть', `admin_report_close_${Number(r.id)}`));
+    row.push(Keyboard.button.callback('Рассмотреть в Mini App', `admin_report_close_${Number(r.id)}`));
     kb.push(row);
   }
   const nav = [];
@@ -2103,14 +2085,7 @@ bot.action('admin_reports_sync', ctx => sendAdminReportsPage(ctx, 0));
 bot.action(/^admin_reports_page_(\d+)$/, ctx => sendAdminReportsPage(ctx, Number(ctx.match[1])));
 bot.action(/^admin_report_close_(\d+)$/, async ctx => {
   if (!isAdmin(ctx)) return ctx.reply('❌ Доступ запрещён.');
-  const id = Number(ctx.match[1]);
-  const r = db.prepare('SELECT id,giveaway_id,user_id,reason_text,status FROM giveaway_reports WHERE id=?').get(id);
-  if (!r) return ctx.reply('❌ Жалоба не найдена.', { attachments: [Keyboard.inlineKeyboard([[Keyboard.button.callback('↩️ К жалобам','admin_reports_sync')]])] });
-  if (String(r.status) !== 'closed') {
-    db.prepare("UPDATE giveaway_reports SET status='closed' WHERE id=?").run(id);
-    try { recordGiveawayEvent(r.giveaway_id, 'report_closed', ADMIN_ID, { report_id: id, user_id: r.user_id, reason_text: r.reason_text, source: 'bot_admin' }); } catch {}
-  }
-  await ctx.reply('✅ Жалоба закрыта.', { attachments: [Keyboard.inlineKeyboard([[Keyboard.button.callback('↩️ К жалобам','admin_reports_sync')]])] });
+  await ctx.reply('Откройте Mini App → Админ-панель → Жалобы. Для закрытия требуется указать решение и пояснение.');
 });
 
 let autoDrawCursor = 0;
