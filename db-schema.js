@@ -8,6 +8,7 @@ function ensureColumn(db, table, column, definition) {
 export function initializeDatabase(db) {
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
+  db.pragma('recursive_triggers = ON');
   db.pragma('synchronous = NORMAL');
   db.pragma('busy_timeout = 5000');
   db.pragma('journal_size_limit = 67108864');
@@ -348,4 +349,24 @@ export function initializeDatabase(db) {
   db.prepare("UPDATE giveaways SET image_token='' WHERE image_url LIKE '/api/giveaways/%/image' AND image_token=image_url").run();
 
   applyDatabaseInvariants(db);
+  // Derived participant counters. Reconcile from authoritative rows on startup
+  // inside the same write transaction as trigger installation.
+  db.transaction(()=>{
+    db.exec(`CREATE TABLE IF NOT EXISTS rg_participant_counts(
+      giveaway_id INTEGER PRIMARY KEY,participant_count INTEGER NOT NULL CHECK(participant_count>=0));
+      CREATE TRIGGER IF NOT EXISTS rg_participant_count_insert AFTER INSERT ON giveaway_participants
+      BEGIN INSERT INTO rg_participant_counts(giveaway_id,participant_count) VALUES(NEW.giveaway_id,1)
+      ON CONFLICT(giveaway_id) DO UPDATE SET participant_count=participant_count+1; END;
+      CREATE TRIGGER IF NOT EXISTS rg_participant_count_delete AFTER DELETE ON giveaway_participants
+      BEGIN UPDATE rg_participant_counts SET participant_count=participant_count-1 WHERE giveaway_id=OLD.giveaway_id;
+      DELETE FROM rg_participant_counts WHERE giveaway_id=OLD.giveaway_id AND participant_count=0; END;
+      CREATE INDEX IF NOT EXISTS rg_metrics_date ON giveaway_metrics(unixepoch(created_at));
+      CREATE INDEX IF NOT EXISTS rg_participants_date ON giveaway_participants(unixepoch(created_at));
+      CREATE INDEX IF NOT EXISTS rg_metrics_giveaway_date ON giveaway_metrics(giveaway_id,created_at,event_type,user_id);
+      CREATE INDEX IF NOT EXISTS rg_participant_giveaway_date ON giveaway_participants(giveaway_id,created_at);
+      CREATE INDEX IF NOT EXISTS rg_draws_verified_date ON giveaway_draws(unixepoch(drawn_at)) WHERE eligibility_verified=1;
+      DELETE FROM rg_participant_counts;
+      INSERT INTO rg_participant_counts SELECT giveaway_id,COUNT(*) FROM giveaway_participants GROUP BY giveaway_id;`);
+  }).immediate();
+
 }

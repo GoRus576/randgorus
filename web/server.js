@@ -117,7 +117,7 @@ function recordGiveawayEvent(giveawayId, eventType, actorId = '', details = {}) 
   let json = '{}';
   try { json = JSON.stringify(details ?? {}); } catch {}
   if (json.length > 8000) json = JSON.stringify({ truncated: true });
-  db.prepare('INSERT INTO giveaway_events(giveaway_id,event_type,actor_id,details_json) VALUES(?,?,?,?)').run(id, String(eventType || 'event').slice(0, 80), String(actorId || '').slice(0, 100), json);
+  return Number(db.prepare('INSERT INTO giveaway_events(giveaway_id,event_type,actor_id,details_json) VALUES(?,?,?,?)').run(id, String(eventType || 'event').slice(0, 80), String(actorId || '').slice(0, 100), json).lastInsertRowid);
 }
 
 function enqueueNotification(eventKey, userId, message, format = 'html') {
@@ -418,7 +418,7 @@ function addParticipantAtomic(giveawayId, userId, verifiedChannels) {
     if (String(current.organizer_id || '') === String(userId)) return { ok: false, reason: 'organizer' };
     const inserted = db.prepare('INSERT OR IGNORE INTO giveaway_participants(giveaway_id,user_id) VALUES(?,?)').run(Number(giveawayId), String(userId));
     if (!inserted.changes) return { ok: false, reason: 'duplicate' };
-    const count = db.prepare('SELECT COUNT(*) count FROM giveaway_participants WHERE giveaway_id=?').get(Number(giveawayId)).count;
+    const count = db.prepare('SELECT COALESCE((SELECT participant_count FROM rg_participant_counts WHERE giveaway_id=?),0) count').get(Number(giveawayId)).count;
     recordGiveawayEvent(Number(giveawayId), 'participant_joined', String(userId), { participant_count: Number(count || 0) });
     promotions.onJoin(Number(giveawayId),String(userId));
     return { ok: true, count: Number(count || 0) };
@@ -506,11 +506,14 @@ function hashAdminLoginCode(code) {
   return crypto.createHmac('sha256', MAX_TOKEN).update(`admin-login:${String(code || '')}`).digest('hex');
 }
 
+let lastSessionCleanup=0;
 function cleanSessions() {
   const now = Date.now();
+  if(now-lastSessionCleanup<60000&&now>=lastSessionCleanup)return;
+  lastSessionCleanup=now;
   for (const [token, session] of sessions) if (session.expiresAt <= now) sessions.delete(token);
   for (const [token, item] of chatStreamTokens) if (item.expiresAt <= now) chatStreamTokens.delete(token);
-  for (const store of [maxAuthAttempts, maxAuthGlobalAttempts, adminCodeAttempts, adminGlobalAttempts, chatMessageAttempts, giveawayCreateAttempts, joinAttempts, drawAttempts, channelRefreshAttempts, channelStatusAttempts, channelListAttempts, chatStreamTokenAttempts, imageAiAttempts, imageAiGlobalAttempts, bonusInviteAttempts]) {
+  for (const store of [maxAuthAttempts, maxAuthGlobalAttempts, adminCodeAttempts, adminGlobalAttempts, chatMessageAttempts, giveawayCreateAttempts, joinAttempts, drawAttempts, channelRefreshAttempts, channelStatusAttempts, channelListAttempts, feedbackAttempts, chatStreamTokenAttempts, imageAiAttempts, imageAiGlobalAttempts, bonusInviteAttempts]) {
     for (const [key, row] of store) if (!row || row.resetAt <= now) store.delete(key);
   }
   db.prepare('DELETE FROM web_sessions WHERE expires_at<=?').run(now);
@@ -543,7 +546,7 @@ function issueChatStreamToken(session, giveawayId, threadUserId) {
   for (const [token, item] of chatStreamTokens) {
     if (item.userId === uid && item.giveawayId === gid && item.threadUserId === tid) chatStreamTokens.delete(token);
   }
-  const outstanding = [...chatStreamTokens.values()].filter(item => item.userId === uid).length;
+  const outstanding = [...chatStreamTokens.values()].filter(item => item.userId === uid&&item.expiresAt>Date.now()).length;
   if (outstanding >= 5) throw new Error('too_many_stream_tokens');
   const token = crypto.randomBytes(24).toString('hex');
   const item = { userId: uid, isAdmin: isAdminSession(session), giveawayId: gid, threadUserId: tid, expiresAt: Date.now() + 2 * 60 * 1000 };
@@ -1089,7 +1092,7 @@ app.get('/api/giveaways', (req, res) => {
   if (sort === 'soon') order = "CASE WHEN g.end_date IS NULL OR g.end_date='' THEN 1 ELSE 0 END,g.end_date ASC,g.end_time ASC,g.id DESC";
   if (hotId) order = `CASE WHEN g.id=${Number(hotId)} THEN 0 ELSE 1 END,${order}`;
 
-  const sql = `SELECT g.id,g.title,g.description,g.prize,g.start_date,g.end_date,g.end_time,g.winners_count,g.status,g.delivery_type,g.image_url,g.channel_url,g.winner_mode,g.created_at,g.timezone_offset AS _timezone_offset,(SELECT COUNT(*) FROM giveaway_participants p WHERE p.giveaway_id=g.id) participants FROM giveaways g WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`;
+  const sql = `SELECT g.id,g.title,g.description,g.prize,g.start_date,g.end_date,g.end_time,g.winners_count,g.status,g.delivery_type,g.image_url,g.channel_url,g.winner_mode,g.created_at,g.timezone_offset AS _timezone_offset,COALESCE((SELECT participant_count FROM rg_participant_counts WHERE giveaway_id=g.id),0) participants FROM giveaways g WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`;
   const rows = db.prepare(sql).all(...params, limit + 1, offset);
   const hasMore = rows.length > limit;
   if (hasMore) rows.pop();
@@ -1122,7 +1125,7 @@ app.get('/api/giveaways/:id/image', (req, res) => {
 });
 
 app.get('/api/giveaways/:id', (req, res) => {
-  const g = db.prepare('SELECT g.id,g.title,g.description,g.prize,g.start_date,g.end_date,g.end_time,g.winners_count,g.status,g.delivery_type,g.image_url,g.channel_url,g.winner_mode,g.created_at,g.timezone_offset AS _timezone_offset,g.organizer_id AS _organizer_id,g.channel_chat_id AS _channel_chat_id,g.image_token AS _image_token,g.image_path AS _image_path,g.image_mime AS _image_mime,g.image_ai_version AS _image_ai_version,g.image_ai_processed_at AS _image_ai_processed_at,g.draw_seed_commitment,g.draw_seed_committed_at,g.draw_protocol_version,(SELECT COUNT(*) FROM giveaway_participants p WHERE p.giveaway_id=g.id) participants FROM giveaways g WHERE g.id=?').get(Number(req.params.id));
+  const g = db.prepare('SELECT g.id,g.title,g.description,g.prize,g.start_date,g.end_date,g.end_time,g.winners_count,g.status,g.delivery_type,g.image_url,g.channel_url,g.winner_mode,g.created_at,g.timezone_offset AS _timezone_offset,g.organizer_id AS _organizer_id,g.channel_chat_id AS _channel_chat_id,g.image_token AS _image_token,g.image_path AS _image_path,g.image_mime AS _image_mime,g.image_ai_version AS _image_ai_version,g.image_ai_processed_at AS _image_ai_processed_at,g.draw_seed_commitment,g.draw_seed_committed_at,g.draw_protocol_version,COALESCE((SELECT participant_count FROM rg_participant_counts WHERE giveaway_id=g.id),0) participants FROM giveaways g WHERE g.id=?').get(Number(req.params.id));
   if (!g) return res.status(404).json({ error: 'Розыгрыш не найден' });
   const s = readSession(req);
   const participant = s ? !!db.prepare('SELECT 1 FROM giveaway_participants WHERE giveaway_id=? AND user_id=?').get(g.id, s.userId) : false;
@@ -1148,7 +1151,7 @@ app.get('/api/giveaways/:id', (req, res) => {
 });
 
 app.get('/api/stats', (req, res) => {
-  const participants = db.prepare(`SELECT COUNT(*) count FROM giveaway_participants p JOIN giveaways g ON g.id=p.giveaway_id WHERE (${PUBLIC_GIVEAWAY_SQL}) AND g.status IN ('active','completed','finished')`).get().count;
+  const participants = db.prepare(`SELECT COALESCE(SUM(c.participant_count),0) count FROM rg_participant_counts c JOIN giveaways g ON g.id=c.giveaway_id WHERE (${PUBLIC_GIVEAWAY_SQL}) AND g.status IN ('active','completed','finished')`).get().count;
   const growth=prizeGrowthPreview();
   const uniqueParticipants=growth.unique_participants;
   const completed = db.prepare(`SELECT COUNT(*) count FROM giveaways g WHERE (${PUBLIC_GIVEAWAY_SQL}) AND g.status IN ('completed','finished')`).get().count;
@@ -1753,7 +1756,7 @@ app.get('/api/admin/giveaways', (req, res) => {
   if (status && !allowedStatuses.has(status)) return res.status(400).json({ error: 'Недопустимый статус' });
   const where = status ? 'WHERE g.status=?' : '';
   const params = status ? [status, limit + 1, offset] : [limit + 1, offset];
-  const rows = db.prepare(`SELECT g.id,g.title,g.prize,g.description,g.winners_count,g.status,g.image_url,g.organizer_id,g.suspended_reason,g.end_date,g.end_time,g.timezone_offset,g.winner_mode,g.delivery_type,g.channel_url,g.created_at,u.first_name organizer_name,u.max_profile_url organizer_profile_url,(SELECT COUNT(*) FROM giveaway_participants p WHERE p.giveaway_id=g.id) participants FROM giveaways g LEFT JOIN users u ON u.max_user_id=g.organizer_id ${where} ORDER BY CASE WHEN g.status='pending' THEN 0 ELSE 1 END,g.created_at DESC,g.id DESC LIMIT ? OFFSET ?`).all(...params);
+  const rows = db.prepare(`SELECT g.id,g.title,g.prize,g.description,g.winners_count,g.status,g.image_url,g.organizer_id,g.suspended_reason,g.end_date,g.end_time,g.timezone_offset,g.winner_mode,g.delivery_type,g.channel_url,g.created_at,u.first_name organizer_name,u.max_profile_url organizer_profile_url,COALESCE((SELECT participant_count FROM rg_participant_counts WHERE giveaway_id=g.id),0) participants FROM giveaways g LEFT JOIN users u ON u.max_user_id=g.organizer_id ${where} ORDER BY CASE WHEN g.status='pending' THEN 0 ELSE 1 END,g.created_at DESC,g.id DESC LIMIT ? OFFSET ?`).all(...params);
   const hasMore = rows.length > limit;
   const page = rows.slice(0, limit);
   for (const row of page){row.ended=String(row.status)==='active'&&giveawayExpired(row);Object.assign(row,requiredChannelRuntime.reviewDisplay(row.id));}
@@ -1958,11 +1961,11 @@ app.get('/api/admin/analytics',(req,res)=>{
  const days=Number(req.query.days||30);if(![7,30,90].includes(days))return res.status(400).json({error:'Выберите 7, 30 или 90 дней'});
  const now=new Date(Date.now()+10800000);const start=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()-days+1)-10800000;
  const end=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()+1)-10800000;
- const aggregate=(a,b)=>db.prepare("SELECT COUNT(CASE WHEN event_type='view' THEN 1 END) views,COUNT(DISTINCT CASE WHEN event_type='view' AND user_id<>'' THEN user_id END) unique_viewers,COUNT(CASE WHEN event_type='join_click' THEN 1 END) join_clicks,COUNT(CASE WHEN event_type='join' THEN 1 END) recorded_joins FROM giveaway_metrics WHERE unixepoch(created_at)*1000>=? AND unixepoch(created_at)*1000<?").get(a,b);
+ const aggregate=(a,b)=>db.prepare("SELECT COUNT(CASE WHEN event_type='view' THEN 1 END) views,COUNT(DISTINCT CASE WHEN event_type='view' AND user_id<>'' THEN user_id END) unique_viewers,COUNT(CASE WHEN event_type='join_click' THEN 1 END) join_clicks,COUNT(CASE WHEN event_type='join' THEN 1 END) recorded_joins FROM giveaway_metrics WHERE unixepoch(created_at)>=? AND unixepoch(created_at)<?").get(a/1000,b/1000);
  const current=aggregate(start,end),previous=aggregate(start-days*86400000,start);
- const actualJoins=db.prepare('SELECT COUNT(*) n FROM giveaway_participants WHERE unixepoch(created_at)*1000>=? AND unixepoch(created_at)*1000<?').get(start,end).n;
- const daily=db.prepare("SELECT date(created_at,'+3 hours') day,COUNT(CASE WHEN event_type='view' THEN 1 END) views,COUNT(CASE WHEN event_type='join_click' THEN 1 END) join_clicks FROM giveaway_metrics WHERE unixepoch(created_at)*1000>=? AND unixepoch(created_at)*1000<? GROUP BY day ORDER BY day").all(start,end);
- const joinsByDay=db.prepare("SELECT date(created_at,'+3 hours') day,COUNT(*) joins FROM giveaway_participants WHERE unixepoch(created_at)*1000>=? AND unixepoch(created_at)*1000<? GROUP BY day").all(start,end);
+ const actualJoins=db.prepare('SELECT COUNT(*) n FROM giveaway_participants WHERE unixepoch(created_at)>=? AND unixepoch(created_at)<?').get(start/1000,end/1000).n;
+ const daily=db.prepare("SELECT date(created_at,'+3 hours') day,COUNT(CASE WHEN event_type='view' THEN 1 END) views,COUNT(CASE WHEN event_type='join_click' THEN 1 END) join_clicks FROM giveaway_metrics WHERE unixepoch(created_at)>=? AND unixepoch(created_at)<? GROUP BY day ORDER BY day").all(start/1000,end/1000);
+ const joinsByDay=db.prepare("SELECT date(created_at,'+3 hours') day,COUNT(*) joins FROM giveaway_participants WHERE unixepoch(created_at)>=? AND unixepoch(created_at)<? GROUP BY day").all(start/1000,end/1000);
  const rows=Array.from({length:days},(_,n)=>{const day=new Date(start+n*86400000+10800000).toISOString().slice(0,10);return {day,views:daily.find(r=>r.day===day)?.views||0,join_clicks:daily.find(r=>r.day===day)?.join_clicks||0,joins:joinsByDay.find(r=>r.day===day)?.joins||0};});
  res.setHeader('Cache-Control','no-store');res.json({days,current,previous,actual_joins:actualJoins,daily:rows,timezone:'Europe/Moscow',current_day_partial:true});
 });

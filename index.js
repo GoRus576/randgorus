@@ -661,7 +661,7 @@ function addParticipantAtomic(giveawayId, userId, verifiedChannels) {
     if (String(current.organizer_id || '') === String(userId)) return { ok: false, reason: 'organizer' };
     const inserted = db.prepare('INSERT OR IGNORE INTO giveaway_participants(giveaway_id,user_id) VALUES(?,?)').run(Number(giveawayId), String(userId));
     if (!inserted.changes) return { ok: false, reason: 'duplicate' };
-    const count = db.prepare('SELECT COUNT(*) c FROM giveaway_participants WHERE giveaway_id=?').get(Number(giveawayId)).c;
+    const count = db.prepare('SELECT COALESCE((SELECT participant_count FROM rg_participant_counts WHERE giveaway_id=?),0) c').get(Number(giveawayId)).c;
     recordGiveawayEvent(Number(giveawayId), 'participant_joined', String(userId), { participant_count: Number(count || 0) });
     promotions.onJoin(Number(giveawayId),String(userId));
     return { ok: true, count: Number(count || 0) };
