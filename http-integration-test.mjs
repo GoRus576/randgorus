@@ -70,6 +70,13 @@ try{
  await login(100,401,'');
  const owner=(await login(100)).token;
  assert.ok(owner);
+ await call('/api/prize-growth',401);
+ await call('/api/admin/prize-growth',401);
+ const growth=await call('/api/prize-growth',200,owner);
+ assert.equal(growth.state,'preview');assert.equal(growth.estimated_rub,0);assert.equal(growth.max_rub,10000);assert.equal(growth.payout_enabled,false);assert.equal(growth.funding_confirmed,false);
+ assert.deepEqual((await call('/api/stats',200,owner)).growth_preview,growth);
+ assert.deepEqual(await call('/api/admin/prize-growth',200,owner),growth);
+
  await call('/api/organizer-referral/status',401);
  await call('/api/admin/organizer-referral',401);
  assert.equal((await call('/api/organizer-referral/status',200,owner)).enabled,false);
@@ -101,6 +108,7 @@ try{
  const managerRights=['moderator_assign','moderator_edit','moderator_remove','approve','reports'];
  await call('/api/admin/moderators',200,owner,{user_id:'200',permissions:managerRights});
  const manager=(await login(200)).token;
+ await call('/api/admin/prize-growth',403,manager);
  await call('/api/admin/organizer-referral',403,manager);
  await call('/api/admin/organizer-referral/settings',403,manager,{enabled:true,confirmed:true});
  assert.equal((await call('/api/auth/session',200,manager)).is_admin,false);

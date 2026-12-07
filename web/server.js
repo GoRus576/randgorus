@@ -21,6 +21,7 @@ import { confirmedMemberIds } from '../required-max-channels.js';
 import { createRequiredChannelRuntime } from '../required-channel-runtime.js';
 import { createOrganizerRanking } from '../organizer-ranking.js';
 import { createOrganizerReferral } from '../organizer-referral.js';
+import { createPrizeGrowthPreview } from '../prize-growth.js';
 import { createExtraChannelDrafts } from '../extra-channel-drafts.js';
 
 process.umask(0o077);
@@ -446,17 +447,12 @@ const PUBLIC_GIVEAWAY_SQL = `
   g.delivery_type IN ('Доставка','Личная встреча','Электронный приз')
 `;
 
+const prizeGrowthPreview=createPrizeGrowthPreview(db,PUBLIC_GIVEAWAY_SQL);
+
 function decoratePublicGiveaway(row) {
   if (!row) return row;
   row.timezone_offset = MSK_OFFSET_MINUTES;
   row.ended = String(row.status) === 'active' && giveawayExpired(row);
-  const participants = Math.max(0, Number(row.participants || 0));
-  row.growth_rate_rub = 2;
-  row.growth_max_rub = 10000;
-  row.growth_target_participants = 5000;
-  row.growth_prize_rub = Math.min(row.growth_max_rub, participants * row.growth_rate_rub);
-  row.growth_progress_percent = Math.min(100, Math.round((participants / row.growth_target_participants) * 10000) / 100);
-  row.growth_remaining_participants = Math.max(0, row.growth_target_participants - participants);
   const publicImage = String(row.image_url || '').trim();
   const localPrizeImage = /^\/api\/giveaways\/\d+\/image$/.test(publicImage);
   if (publicImage && !localPrizeImage && !/^https?:\/\//i.test(publicImage) && !/^data:image\/(?:jpeg|jpg|png|webp);base64,/i.test(publicImage)) {
@@ -1156,22 +1152,21 @@ app.get('/api/giveaways/:id', (req, res) => {
 
 app.get('/api/stats', (req, res) => {
   const participants = db.prepare(`SELECT COUNT(*) count FROM giveaway_participants p JOIN giveaways g ON g.id=p.giveaway_id WHERE (${PUBLIC_GIVEAWAY_SQL}) AND g.status IN ('active','completed','finished')`).get().count;
-  const uniqueParticipants = db.prepare(`SELECT COUNT(DISTINCT p.user_id) count FROM giveaway_participants p JOIN giveaways g ON g.id=p.giveaway_id WHERE (${PUBLIC_GIVEAWAY_SQL}) AND g.status IN ('active','completed','finished')`).get().count;
+  const growth=prizeGrowthPreview();
+  const uniqueParticipants=growth.unique_participants;
   const completed = db.prepare(`SELECT COUNT(*) count FROM giveaways g WHERE (${PUBLIC_GIVEAWAY_SQL}) AND g.status IN ('completed','finished')`).get().count;
   const winners = db.prepare(`SELECT COUNT(*) count FROM giveaway_winners w JOIN giveaways g ON g.id=w.giveaway_id WHERE (${PUBLIC_GIVEAWAY_SQL}) AND g.status IN ('completed','finished')`).get().count;
-  const growthPrizeRub = Math.min(10000, Math.max(0, Number(uniqueParticipants || 0)) * 2);
-  const growthTargetParticipants = 5000;
-  res.json({
-    participants,
-    unique_participants: uniqueParticipants,
-    completed,
-    winners,
-    growth_prize_rub: growthPrizeRub,
-    growth_max_rub: 10000,
-    growth_rate_rub: 2,
-    growth_target_participants: growthTargetParticipants,
-    growth_progress_percent: Math.min(100, Math.round((Math.max(0, Number(uniqueParticipants || 0)) / growthTargetParticipants) * 10000) / 100)
-  });
+  res.setHeader('Cache-Control','no-store');
+  res.json({participants,unique_participants:uniqueParticipants,completed,winners,growth_preview:growth});
+});
+
+app.get('/api/prize-growth',(req,res)=>{
+ if(!requireUser(req,res))return;
+ res.setHeader('Cache-Control','no-store');res.json(prizeGrowthPreview());
+});
+app.get('/api/admin/prize-growth',(req,res)=>{
+ if(!requireAdmin(req,res))return;
+ res.setHeader('Cache-Control','no-store');res.json(prizeGrowthPreview());
 });
 
 app.get('/api/feedback/mine', (req, res) => {

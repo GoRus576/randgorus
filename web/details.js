@@ -80,13 +80,6 @@ function rgResultsBlock(g) {
   return '<div class="giveaway-results"><b>🏆 Результаты</b>'+winnerHtml+auditHtml+proofHtml+bonusProof+'</div>';
 }
 
-function rgGrowthPrizeBlock(g) {
-  const current=Math.max(0,Number(g?.growth_prize_rub||0));
-  const max=Math.max(1,Number(g?.growth_max_rub||10000));
-  const pct=Math.max(0,Math.min(100,Number(g?.growth_progress_percent||0)));
-  const participants=Math.max(0,Number(g?.participants||0));
-  return '<div style="margin:12px 0;padding:12px;border:1px solid rgba(212,175,55,.35);border-radius:12px;background:rgba(212,175,55,.07)"><div style="display:flex;justify-content:space-between;gap:10px;color:#f2d6a2;font-weight:900"><span>💰 Приз растёт</span><strong>'+current.toLocaleString('ru-RU')+' ₽ / '+max.toLocaleString('ru-RU')+' ₽</strong></div><div style="height:8px;margin:8px 0 6px;border-radius:999px;background:#242018;overflow:hidden;border:1px solid rgba(212,175,55,.2)"><div style="height:100%;width:'+pct+'%;border-radius:999px;background:linear-gradient(90deg,#b98413,#ffe08a)"></div></div><small style="color:#aaa">'+participants.toLocaleString('ru-RU')+' участников × 2 ₽ · максимум 10 000 ₽ при 5 000 участниках</small></div>';
-}
 
 async function show(id) {
   try {
@@ -98,7 +91,7 @@ async function show(id) {
     document.getElementById('modalContent').innerHTML = rgGiveawayPhoto(g) +
 
       '<div class="modaltitle">'+escapeHtml(g.title||'Без названия')+'</div>'+
-      '<div class="modalmeta"><div>🎁 Приз: <strong>'+escapeHtml(g.prize||'Не указан')+'</strong></div><div>🏆 Победителей: <strong>'+Number(g.winners_count||1)+'</strong></div><div>👥 Участников: <strong>'+Number(g.participants||0).toLocaleString('ru-RU')+'</strong></div><div>⏳ Окончание: <strong>'+escapeHtml(g.end_date||'—')+(g.end_time?' '+escapeHtml(g.end_time)+rgTimezoneLabel(g):'')+'</strong></div></div>'+rgGrowthPrizeBlock(g)+
+      '<div class="modalmeta"><div>🎁 Приз: <strong>'+escapeHtml(g.prize||'Не указан')+'</strong></div><div>🏆 Победителей: <strong>'+Number(g.winners_count||1)+'</strong></div><div>👥 Участников: <strong>'+Number(g.participants||0).toLocaleString('ru-RU')+'</strong></div><div>⏳ Окончание: <strong>'+escapeHtml(g.end_date||'—')+(g.end_time?' '+escapeHtml(g.end_time)+rgTimezoneLabel(g):'')+'</strong></div></div>'+
       '<div class="conditions"><b>📋 Условия участия</b><br>'+escapeHtml(g.description||'Условия участия не указаны.')+'</div>'+
       rgRequiredChannelsBlock(g) + rgBonusRulesBlock(g) + rgFairnessCommitmentBlock(g) + rgResultsBlock(g) + rgParticipationAction(g) + rgReportAction(g) + chatBtn;
     document.getElementById('modal').classList.add('show');

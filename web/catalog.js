@@ -57,9 +57,7 @@ function renderCatalog(items){
     const badge=ended?'ОЖИДАЕТ ИТОГОВ':currentSort==='popular'?'ПОПУЛЯРНЫЙ':currentSort==='soon'?'РОЗЫГРЫШ ПОДХОДИТ К КОНЦУ':currentSort==='completed'?'РОЗЫГРЫШ ЗАВЕРШЕН':'НОВЫЙ';
     const hot=ended?' soon':currentSort==='new'?' new-blue':currentSort==='popular'?' active-green':currentSort==='soon'?' soon':currentSort==='completed'?' finished':'';
     const action=currentSort==='completed'?'ИНФОРМАЦИЯ':ended?'ИТОГИ СКОРО':'УЧАСТВОВАТЬ';
-    const growthNow=Math.max(0,Number(g.growth_prize_rub||0)),growthMax=Math.max(1,Number(g.growth_max_rub||10000)),growthPct=Math.max(0,Math.min(100,Number(g.growth_progress_percent||0)));
-    const growth=!ended&&currentSort!=='completed'?'<div class="rg-growth"><div class="rg-growth-head"><span>💰 Приз растёт</span><strong>'+growthNow.toLocaleString('ru-RU')+' ₽ / '+growthMax.toLocaleString('ru-RU')+' ₽</strong></div><div class="rg-growth-track"><div class="rg-growth-fill" style="width:'+growthPct+'%"></div></div><small>+2 ₽ за каждого участника · максимум 10 000 ₽</small></div>':'';
-    el.innerHTML='<div class="photo">'+image+'</div><div><span class="badge'+hot+'">'+badge+'</span><h3>'+escapeHtml(g.title||'Без названия')+'</h3><div class="meta-line">👥 <strong>'+Number(g.participants||0).toLocaleString('ru-RU')+'</strong> участников</div>'+growth+'<div class="meta-line">⏳ '+escapeHtml(g.end_date||'Дата уточняется')+(g.end_time?' '+escapeHtml(g.end_time):'')+'</div><button class="join-btn" onclick="openContestPage('+Number(g.id)+')">'+action+'</button></div>';
+    el.innerHTML='<div class="photo">'+image+'</div><div><span class="badge'+hot+'">'+badge+'</span><h3>'+escapeHtml(g.title||'Без названия')+'</h3><div class="meta-line">👥 <strong>'+Number(g.participants||0).toLocaleString('ru-RU')+'</strong> участников</div>'+'<div class="meta-line">⏳ '+escapeHtml(g.end_date||'Дата уточняется')+(g.end_time?' '+escapeHtml(g.end_time):'')+'</div><button class="join-btn" onclick="openContestPage('+Number(g.id)+')">'+action+'</button></div>';
     c.appendChild(el);
   });
   if(catalogHasMore){
@@ -112,7 +110,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
   finally{if(!rgInitialDataResolved){rgInitialDataResolved=true;rgResolveInitialData?.(true);}}
 });
 
-async function loadStats(){try{const r=await fetch('/api/stats',{cache:'no-store'});const s=await r.json();if(!r.ok)return;document.getElementById('completedCount').textContent=Number(s.completed||0).toLocaleString('ru-RU');document.getElementById('participantsCount').textContent=Number(s.participants||0).toLocaleString('ru-RU');document.getElementById('winnersCount').textContent=Number(s.winners||0).toLocaleString('ru-RU');window.RG_GROWTH_BANNER={prize:Number(s.growth_prize_rub||0),max:Number(s.growth_max_rub||10000),users:Number(s.unique_participants||0),target:Number(s.growth_target_participants||5000)};if(typeof window.rgRefreshGrowthBanner==='function')window.rgRefreshGrowthBanner();}catch(e){}}
+async function loadStats(){try{const r=await fetch('/api/stats',{cache:'no-store'});const s=await r.json();if(!r.ok)return;document.getElementById('completedCount').textContent=Number(s.completed||0).toLocaleString('ru-RU');document.getElementById('participantsCount').textContent=Number(s.participants||0).toLocaleString('ru-RU');document.getElementById('winnersCount').textContent=Number(s.winners||0).toLocaleString('ru-RU');window.RG_GROWTH_BANNER=s.growth_preview?.state==='preview'?s.growth_preview:null;if(typeof window.rgRefreshGrowthBanner==='function')window.rgRefreshGrowthBanner();}catch(e){}}
 
 
 // One marked advertising card after the second giveaway, only in a populated catalog.

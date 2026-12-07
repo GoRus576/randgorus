@@ -125,7 +125,7 @@
   window.openPromotions=function(){
     const box=window.openProfileWindow('🎁 Акции','promotions');if(!box)return;
     box.innerHTML='<p class="profile-empty-message">Здесь собраны специальные акции RandGoRus.</p><div class="profile-window-links">'+
-      '<button type="button" onclick="showNotice(\'💰 «Приз растёт» активна: каждый участник добавляет 2 ₽. Максимум — 10 000 ₽ при 5 000 участниках.\')">💰 <b>Приз растёт</b><br><small style="display:block;margin-top:5px;color:#e8c56b;font-weight:700">АКТИВНА · +2 ₽ за участника · максимум 10 000 ₽</small></button>'+ 
+      '<button type="button" onclick="rgOpenPrizeGrowth()">💰 <b>Приз растёт</b><br><small>Предварительный расчёт · акция не запущена</small></button>'+
       '<button type="button" onclick="rgOpenOrganizerReferral()">🤝 <b>Приведи организатора</b><br><small>Условия и статус приглашений</small></button>'+
       '<button type="button" onclick="rgOpenOrganizerRanking()">🥇 <b>Топ-организатор полугодия</b><br><small>Предварительный рейтинг</small></button>'+
       '</div>';
@@ -2384,6 +2384,7 @@ window.loadAdminAdvertising=async function(){
   btn(form,'Сохранить черновик акции',async()=>{const body={kind:kind.value,title:title.value,giveaway_id:Number(id.value),starts_ms:asMsk(start.value),ends_ms:asMsk(finish.value),cap:Number(cap.value),threshold:Number(threshold.value)};if(!confirm('Сохранить условия акции без запуска начислений?'))return;await post('/api/admin/bonus-campaigns',body);await window.loadOwnerPromotions();});
   for(const r of d.rows){const c=add(p,'','div');c.className='admin-item';add(c,r.title,'h4');add(c,'Розыгрыш: '+(r.giveaway_title||'—')+' · ID '+r.giveaway_id);add(c,format(r.starts_ms)+' — '+format(r.ends_ms)+' МСК');add(c,'+'+r.reward+' номерка · лимит '+r.cap+' · '+({finished:'Архив',draft:'Черновик',scheduled:'Утверждено',paused:'Приостановлено'}[r.state]||r.state));if(r.kind==='active')add(c,'Порог: '+r.threshold+' завершённых розыгрышей');add(c,'Начислено в журнале: '+r.recorded_bonus);if(r.state==='draft')btn(c,'Утвердить акцию',async()=>{if(confirm('Подтвердить условия, сроки и лимит акции? Розыгрыш не будет опубликован автоматически.')){await post('/api/admin/bonus-campaigns/'+r.id+'/schedule',{confirmed:true});await window.loadOwnerPromotions();}});if(['draft','scheduled'].includes(r.state))btn(c,'В архив',async()=>{if(confirm('Архивировать акцию? После публикации изменение невозможно.')){await post('/api/admin/bonus-campaigns/'+r.id+'/archive',{confirmed:true});await window.loadOwnerPromotions();}});}
   if(!d.rows.length)add(p,'Черновиков бонусных акций пока нет.');
+  btn(p,'💰 Приз растёт',()=>window.openAdminWindow('Приз растёт','loadOwnerPrizeGrowth'));
   btn(p,'🤝 Приведи организатора',()=>window.openAdminWindow('Приведи организатора','loadOwnerOrganizerReferral'));
   btn(p,'🥇 Топ-организатор полугодия',()=>window.openAdminWindow('Топ-организатор полугодия','loadOwnerBonusRanking'));
   if(typeof oldPlans==='function')btn(p,'Дополнительные и временные акции',()=>window.openAdminWindow('Дополнительные и временные акции','loadOwnerPromotionPlans'));
@@ -2794,4 +2795,29 @@ window.loadAdminAdvertising=async function(){
    if(d.next_before)button(p,'Следующая страница',()=>window.loadOwnerOrganizerReferral(d.next_before));
   }catch(e){p.textContent=e.message;}
  };
+})();
+
+(function(){
+ const add=(p,t,tag='p')=>{const el=document.createElement(tag);el.textContent=t;p.append(el);return el;};
+ const money=v=>Number(v).toLocaleString('ru-RU')+' ₽';
+ async function render(p,admin){
+  if(!p)return;
+  const panel=document.createElement('div');p.replaceChildren(panel);panel.textContent='Загрузка…';
+  const current=()=>panel.isConnected&&(admin?p.dataset.loader==='loadOwnerPrizeGrowth':p.dataset.section==='prize_growth');
+  try{
+   const r=await fetch(admin?'/api/admin/prize-growth':'/api/prize-growth',{cache:'no-store'}),d=await r.json();if(!r.ok)throw Error(d.error||'Ошибка расчёта');
+   if(!current())return;panel.replaceChildren();
+   add(panel,'Акция готовится','h3');
+   add(panel,'Расчётная сумма: '+money(d.estimated_rub)+' из '+money(d.max_rub),'h4');
+   const bar=document.createElement('progress');bar.max=100;bar.value=d.progress_percent;bar.setAttribute('aria-label','Прогресс предварительного расчёта');bar.style.cssText='width:100%;accent-color:var(--gold,#d4af37)';panel.append(bar);
+   add(panel,'Учтено: '+Number(d.counted_participants).toLocaleString('ru-RU')+' из '+Number(d.target_participants).toLocaleString('ru-RU')+' уникальных участников');
+   add(panel,'До максимума: '+Number(d.remaining_participants).toLocaleString('ru-RU')+' участников');
+   add(panel,'Предварительная механика: '+money(d.rate_rub)+' за одного уникального участника всего RandGoRus. Участие в нескольких розыгрышах не увеличивает расчёт повторно.');
+   add(panel,'Это расчёт, а не денежный баланс или гарантированный приз. Финансирование и правила выплаты не утверждены. Выплат нет.');
+   if(admin)add(panel,'Учитываются уникальные участники доступных активных и завершённых розыгрышей. При изменении доступности розыгрышей расчёт может измениться. Запуск и выбор получателя приза пока заблокированы.');
+   const b=add(panel,'Обновить','button');b.type='button';b.className='secondary';b.onclick=()=>render(p,admin);
+  }catch(e){if(current())panel.textContent=e.message;}
+ }
+ window.rgOpenPrizeGrowth=()=>render(window.openProfileWindow('Приз растёт','prize_growth'),false);
+ window.loadOwnerPrizeGrowth=()=>render(document.getElementById('adminWindowContent'),true);
 })();
