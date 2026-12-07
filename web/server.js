@@ -14,6 +14,7 @@ import { createNotificationQueue } from '../notification-queue.js';
 import { queueDrawNotifications } from '../giveaway-notifications.js';
 import { createFinance } from '../finance.js';
 import { createPaymentSandbox } from '../payment-sandbox.js';
+import { createSupportTickets } from '../support-tickets.js';
 import { createOrganizerAccess } from '../organizer-access.js';
 import { createMaintenance } from '../maintenance.js';
 import { validMaxId, confirmedChannelOwner } from '../channel-ownership.js';
@@ -1170,27 +1171,29 @@ app.get('/api/admin/prize-growth',(req,res)=>{
  res.setHeader('Cache-Control','no-store');res.json(prizeGrowthPreview());
 });
 
-app.get('/api/feedback/mine', (req, res) => {
-  const s = requireUser(req, res); if (!s) return;
-  const rows = db.prepare('SELECT id,category,message,status,admin_reply,created_at,answered_at FROM feedback_messages WHERE user_id=? ORDER BY id DESC LIMIT 20').all(s.userId);
-  res.setHeader('Cache-Control', 'no-store');
-  res.json(rows);
+const supportTickets=createSupportTickets(db,{notify:enqueueNotification,audit:(...args)=>moderators.audit(...args),owner:ADMIN_ID});
+const supportError=(res,e)=>res.status(e.status||500).json({error:e.status?e.message:'Ошибка обращения'});
+const supportPage=req=>req.query.before===undefined?undefined:Number(req.query.before);
+app.get('/api/feedback/mine',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ try{res.json(supportTickets.list(a.userId,false,req.query.status||'all',supportPage(req)));}catch(e){supportError(res,e);}
 });
-
-app.post('/api/feedback', (req, res) => {
-  const s = requireUser(req, res); if (!s) return;
-  const guard = consumeWindowAttempt(feedbackAttempts, s.userId, 5, 60 * 60 * 1000);
-  if (!guard.allowed) return res.status(429).json({ error: 'Слишком много обращений. Попробуйте позже' });
-  const categories = new Set(['question','idea','bug','other']);
-  const rawCategory = String(req.body?.category || 'other').trim().toLowerCase();
-  const category = categories.has(rawCategory) ? rawCategory : 'other';
-  const message = String(req.body?.message || '').trim();
-  if (message.length < 5) return res.status(400).json({ error: 'Напишите сообщение подробнее' });
-  if (message.length > 2000) return res.status(400).json({ error: 'Сообщение слишком длинное' });
-  const result = db.prepare("INSERT INTO feedback_messages(user_id,category,message,status) VALUES(?,?,?,'new')").run(s.userId, category, message);
-  const id = Number(result.lastInsertRowid);
-  enqueueNotification('feedback:' + id + ':admin', ADMIN_ID, '💬 ОБРАТНАЯ СВЯЗЬ\n\nID: ' + id + '\nПользователь: ' + s.userId + '\n\n' + cleanForMessage(message, 1800), 'plain');
-  res.json({ success: true, id });
+app.post('/api/feedback',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ try{res.json(supportTickets.create(a.userId,req.body||{}));}catch(e){supportError(res,e);}
+});
+app.get('/api/feedback/:id',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ try{res.json(supportTickets.detail(Number(req.params.id),a.userId,false,supportPage(req)));}catch(e){supportError(res,e);}
+});
+app.post('/api/feedback/:id/message',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ try{res.json(supportTickets.append(Number(req.params.id),a.userId,req.body||{}));}catch(e){supportError(res,e);}
+});
+app.post('/api/feedback/:id/close',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ if(req.body?.confirmed!==true)return res.status(400).json({error:'Подтвердите закрытие'});
+ try{res.json(supportTickets.close(Number(req.params.id),a.userId));}catch(e){supportError(res,e);}
 });
 
 app.post('/api/giveaways/:id/join', async (req, res) => {
@@ -1643,49 +1646,22 @@ app.post('/api/admin/reports/:id/close', (req, res) => {
   res.json({ success: true });
 });
 
-app.get('/api/admin/feedback', (req, res) => {
-  const actor=requireRight(req,res,'support');if(!actor)return;
-  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
-  const offset = Math.max(0, Math.min(1_000_000, Number(req.query.offset) || 0));
-  const rows = db.prepare(`SELECT f.id,f.user_id,f.category,f.message,f.status,f.admin_reply,f.created_at,f.answered_at,
-      u.first_name user_name,u.max_profile_url user_profile_url
-    FROM feedback_messages f
-    LEFT JOIN users u ON u.max_user_id=f.user_id
-    WHERE f.status<>'closed'
-    ORDER BY f.created_at DESC,f.id DESC LIMIT ? OFFSET ?`).all(limit + 1, offset);
-  const hasMore = rows.length > limit;
-  const page = rows.slice(0, limit);
-  res.setHeader('X-RandGoRus-Has-More', hasMore ? '1' : '0');
-  res.setHeader('X-RandGoRus-Next-Offset', String(offset + page.length));
-  res.setHeader('Cache-Control', 'no-store');
-  res.json(page);
+app.get('/api/admin/feedback',(req,res)=>{
+ const a=requireRight(req,res,'support');if(!a)return;
+ try{res.json(supportTickets.list(a.userId,true,req.query.status||'open',supportPage(req)));}catch(e){supportError(res,e);}
 });
-
-app.post('/api/admin/feedback/:id/reply', (req, res) => {
-  const actor=requireRight(req,res,'support');if(!actor)return;
-  const id = Number(req.params.id);
-  const row = db.prepare('SELECT id,user_id,status FROM feedback_messages WHERE id=?').get(id);
-  if (!row) return res.status(404).json({ error: 'Обращение не найдено' });
-  const reply = String(req.body?.reply || '').trim();
-  if (!reply) return res.status(400).json({ error: 'Введите ответ' });
-  if (reply.length > 2000) return res.status(400).json({ error: 'Ответ слишком длинный' });
-  if(row.status==='closed')return res.status(409).json({error:'Обращение уже закрыто'});
-  db.transaction(()=>{
-    db.prepare("UPDATE feedback_messages SET admin_reply=?,status='answered',answered_at=datetime('now') WHERE id=? AND status<>'closed'").run(reply,id);
-    enqueueNotification('feedback:'+id+':reply:'+Date.now(),row.user_id,'💬 ОТВЕТ RandGoRus\n\n'+cleanForMessage(reply,1800),'plain');
-    moderators.audit(actor.userId,String(id),'feedback_reply');
-  }).immediate();
-  res.json({ success: true });
+app.get('/api/admin/feedback/:id',(req,res)=>{
+ const a=requireRight(req,res,'support');if(!a)return;
+ try{res.json(supportTickets.detail(Number(req.params.id),a.userId,true,supportPage(req)));}catch(e){supportError(res,e);}
 });
-
-app.post('/api/admin/feedback/:id/close', (req, res) => {
-  const actor=requireRight(req,res,'support');if(!actor)return;
-  const id = Number(req.params.id);
-  const row = db.prepare('SELECT id,status FROM feedback_messages WHERE id=?').get(id);
-  if (!row) return res.status(404).json({ error: 'Обращение не найдено' });
-  if(row.status==='closed')return res.json({success:true,already_closed:true});
-  db.transaction(()=>{const r=db.prepare("UPDATE feedback_messages SET status='closed' WHERE id=? AND status<>'closed'").run(id);if(r.changes)moderators.audit(actor.userId,String(id),'feedback_close');}).immediate();
-  res.json({ success: true });
+app.post('/api/admin/feedback/:id/reply',(req,res)=>{
+ const a=requireRight(req,res,'support');if(!a)return;
+ try{res.json(supportTickets.append(Number(req.params.id),a.userId,req.body||{},true));}catch(e){supportError(res,e);}
+});
+app.post('/api/admin/feedback/:id/close',(req,res)=>{
+ const a=requireRight(req,res,'support');if(!a)return;
+ if(req.body?.confirmed!==true)return res.status(400).json({error:'Подтвердите закрытие'});
+ try{res.json(supportTickets.close(Number(req.params.id),a.userId,true));}catch(e){supportError(res,e);}
 });
 
 app.get('/api/admin/data-deletion-requests', (req, res) => {

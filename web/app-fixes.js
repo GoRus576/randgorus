@@ -2946,3 +2946,55 @@ window.loadAdminAdvertising=async function(){
   const b=document.createElement('button');b.type='button';b.id='rgBuyerEntry';b.className='secondary';b.textContent='Мои услуги и заказы';b.onclick=()=>window.rgOpenBuyer();anchor.after(b);
  };
 })();
+
+(function(){
+ const add=(p,t,tag='p')=>{const el=document.createElement(tag);el.textContent=t;p.append(el);return el;};
+ const key=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+ const req=async(url,body)=>{const r=await fetch(url,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Ошибка обращения');return d;};
+ const btn=(p,t,fn)=>{const b=add(p,t,'button');b.type='button';b.className='secondary';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){showNotice(e.message);}finally{b.disabled=false;}};return b;};
+ const categories={question:'Вопрос',idea:'Предложение',bug:'Ошибка',payment:'Оплата и услуги',other:'Другое'};
+ const statuses={new:'Ожидает ответа',answered:'Есть ответ',closed:'Закрыто'};
+ const active=(p,staff)=>staff?p.dataset.loader==='loadAdminFeedback':p.dataset.section==='feedback';
+ const base=staff=>staff?'/api/admin/feedback':'/api/feedback';
+ const text=(p,v)=>{const el=add(p,v);el.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';return el;};
+ const time=v=>new Date(v).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК';
+ async function thread(p,staff,id,filter,before){
+  const panel=document.createElement('div');p.replaceChildren(panel);panel.textContent='Загрузка…';
+  const current=()=>panel.isConnected&&active(p,staff);
+  try{
+   const d=await req(base(staff)+'/'+id+(before?'?before='+before:''));if(!current())return;panel.replaceChildren();
+   btn(panel,'К обращениям',()=>list(p,staff,filter));add(panel,'Обращение №'+d.id,'h3');add(panel,categories[d.category]+' · '+statuses[d.status]);
+   if(staff)add(panel,'ID пользователя: '+d.user_id);
+   if(d.next_before)btn(panel,'Более ранние сообщения',()=>thread(p,staff,id,filter,d.next_before));
+   if(before)btn(panel,'К последним сообщениям',()=>thread(p,staff,id,filter));
+   for(const m of d.messages){const c=add(panel,'','div');c.className='admin-item';add(c,m.role==='support'?'Поддержка RandGoRus':'Пользователь','h4');text(c,m.message);add(c,time(m.created_ms),'small');}
+   if(d.status!=='closed'&&!before){
+    const l=add(panel,staff?'Ответ':'Дополнение','label'),input=document.createElement('textarea');input.maxLength=2000;input.rows=4;l.append(input);
+    let requestKey=key();input.oninput=()=>{requestKey=key();};
+    btn(panel,staff?'Отправить ответ':'Отправить сообщение',async()=>{if(!input.value.trim())throw Error('Введите сообщение');input.disabled=true;try{await req(base(staff)+'/'+id+(staff?'/reply':'/message'),{[staff?'reply':'message']:input.value,request_key:requestKey});if(current())await thread(p,staff,id,filter);}finally{input.disabled=false;}});
+    btn(panel,'Закрыть обращение',async()=>{if(!confirm('Закрыть обращение? Продолжить переписку после закрытия нельзя.'))return;await req(base(staff)+'/'+id+'/close',{confirmed:true});if(current())await thread(p,staff,id,filter);});
+   }
+   btn(panel,'Обновить',()=>thread(p,staff,id,filter,before));
+  }catch(e){if(current())panel.textContent=e.message;}
+ }
+ async function list(p,staff,filter=staff?'open':'all',before){
+  if(!p)return;const panel=document.createElement('div');p.replaceChildren(panel);panel.textContent='Загрузка…';
+  const current=()=>panel.isConnected&&active(p,staff);
+  try{
+   const d=await req(base(staff)+(staff?'':'/mine')+'?status='+filter+(before?'&before='+before:''));if(!current())return;panel.replaceChildren();
+   add(panel,staff?'Поддержка пользователей':'Мои обращения','h3');
+   if(!staff){const form=add(panel,'','div');form.className='admin-item';add(form,'Новое обращение','h4');const label=add(form,'Тема','label'),select=document.createElement('select');select.setAttribute('aria-label','Тема');label.append(select);for(const [v,t] of Object.entries(categories)){const o=add(select,t,'option');o.value=v;}
+    const l=add(form,'Сообщение','label'),input=document.createElement('textarea');input.rows=4;input.maxLength=2000;l.append(input);add(form,'Не отправляйте пароли, коды доступа или реквизиты банковских карт.');
+    let requestKey=key();input.oninput=select.onchange=()=>{requestKey=key();};
+    btn(form,'Создать обращение',async()=>{if(input.value.trim().length<5)throw Error('Напишите сообщение подробнее');input.disabled=select.disabled=true;try{const r=await req('/api/feedback',{category:select.value,message:input.value,request_key:requestKey});if(current())await thread(p,false,r.id,filter);}finally{input.disabled=select.disabled=false;}});
+   }
+   const filters=add(panel,'','div');for(const [v,t] of [['open','Открытые'],['new','Без ответа'],['answered','С ответом'],['closed','Закрытые'],['all','Все']]){const b=btn(filters,t,()=>list(p,staff,v));b.setAttribute('aria-pressed',String(filter===v));}
+   if(!d.rows.length)add(panel,'Обращений нет.');
+   for(const r of d.rows){const c=add(panel,'','div');c.className='admin-item';add(c,'№ '+r.id+' · '+(categories[r.category]||'Другое'),'h4');add(c,statuses[r.status]+' · сообщений: '+r.message_count);text(c,r.message.slice(0,200));btn(c,'Открыть обращение № '+r.id,()=>thread(p,staff,r.id,filter));}
+   if(before)btn(panel,'К началу',()=>list(p,staff,filter));if(d.next_before)btn(panel,'Следующая страница',()=>list(p,staff,filter,d.next_before));
+   btn(panel,'Обновить',()=>list(p,staff,filter,before));
+  }catch(e){if(current())panel.textContent=e.message;}
+ }
+ window.openFeedback=()=>list(window.openProfileWindow('Обратная связь','feedback'),false);
+ window.loadAdminFeedback=()=>list(document.getElementById('adminWindowContent'),true);
+})();
