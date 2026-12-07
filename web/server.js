@@ -41,6 +41,29 @@ const RG_PORT = Number(process.env.RG_PORT || 8080);
 if(!Number.isInteger(RG_PORT)||RG_PORT<1024||RG_PORT>65535)throw Error('Invalid RG_PORT');
 const BACKUP_STATUS_FILE = process.env.RG_BACKUP_STATUS_FILE || path.join(__dirname,'..','data-backups','status.json');
 const MAX_API = 'https://platform-api2.max.ru';
+// Independent MAX readiness; local liveness must not cause restart loops during API outages.
+let maxProbe={state:MAX_TOKEN?'not_checked':'not_configured',checked_at:null,last_success_at:null};
+let maxProbeBusy=false;
+async function refreshMaxProbe(){
+  if(!MAX_TOKEN||maxProbeBusy)return;
+  maxProbeBusy=true;
+  let state='unavailable';
+  try{
+    const bot=await maxApi('/me');
+    state=validMaxId(bot?.user_id,true)&&bot?.is_bot===true?'ok':'unexpected_response';
+  }catch(e){
+    state=[401,403].includes(Number(e.status))?'auth_error':Number(e.status)===429?'rate_limited':'unavailable';
+  }finally{
+    const checked_at=new Date().toISOString();
+    maxProbe={state,checked_at,last_success_at:state==='ok'?checked_at:maxProbe.last_success_at};
+    maxProbeBusy=false;
+  }
+}
+function maxProbeStatus(){
+  const age=maxProbe.checked_at===null?null:Math.max(0,Math.floor((Date.now()-Date.parse(maxProbe.checked_at))/1000));
+  return {...maxProbe,state:age!==null&&age>180?'stale':maxProbe.state,age_sec:age};
+}
+
 const MAIN_PROMO_CHANNEL_LINK = 'https://max.ru/channel_randgorus';
 const MAIN_PROMO_CHANNEL_NORMALIZED = 'max.ru/channel_randgorus';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -135,7 +158,7 @@ app.get('/api/health', async (req, res) => {
   try {
     const dbOk = db.prepare('SELECT 1 ok').get()?.ok === 1;
     const ok = dbOk && !!MAX_TOKEN;
-    res.status(ok ? 200 : 503).json({ ok, db: dbOk, max_api_configured: !!MAX_TOKEN, uptime_sec: Math.floor(process.uptime()) });
+    res.status(ok ? 200 : 503).json({ ok, db: dbOk, max_api_configured: !!MAX_TOKEN, max_api_state:maxProbeStatus().state, uptime_sec: Math.floor(process.uptime()) });
   } catch (e) {
     res.status(503).json({ ok: false, db: false, max_api_configured: !!MAX_TOKEN });
   }
@@ -1715,7 +1738,8 @@ app.get('/api/admin/system-health', async (req, res) => {
     latest_backup_age_sec: latestBackupAt ? Math.max(0, Math.floor((Date.now() - latestBackupAt) / 1000)) : null,
     notifications_pending: pendingOutbox,
     notifications_failed: failedOutbox,
-    notification_health:notificationQueue.stats()
+    notification_health:notificationQueue.stats(),
+    max_api:maxProbeStatus()
   });
 });
 
@@ -2433,6 +2457,9 @@ app.get('/api/admin/backup-status',(req,res)=>{
 });
 
 const server = app.listen(RG_PORT, '127.0.0.1', () => console.log('RandGoRus web server: http://127.0.0.1:'+RG_PORT));
+void refreshMaxProbe();
+const maxProbeTimer=setInterval(()=>void refreshMaxProbe(),60000);
+maxProbeTimer.unref();
 server.keepAliveTimeout = 65000;
 server.headersTimeout = 66000;
 server.on('error', err => {
@@ -2443,6 +2470,7 @@ let shuttingDown = false;
 function shutdownWeb(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
+  clearInterval(maxProbeTimer);
   console.log(`RandGoRus web shutdown: ${signal}`);
   const force = setTimeout(() => process.exit(1), 10000);
   force.unref();
