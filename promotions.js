@@ -13,6 +13,23 @@ export function createPromotions(db, now=()=>Date.now()){
  DROP TRIGGER IF EXISTS rg_bonus_award_valid;
  CREATE TRIGGER rg_bonus_award_valid BEFORE INSERT ON rg_bonus_awards WHEN NOT EXISTS(SELECT 1 FROM rg_bonus_campaigns c JOIN giveaways g ON g.id=c.giveaway_id JOIN giveaway_participants p ON p.giveaway_id=g.id AND p.user_id=NEW.user_id WHERE c.id=NEW.campaign_id AND c.giveaway_id=NEW.giveaway_id AND c.state='scheduled' AND NEW.amount=c.reward AND NEW.created_ms>=c.starts_ms AND NEW.created_ms<c.ends_ms AND unixepoch('now')*1000>=c.starts_ms-999 AND unixepoch('now')*1000<c.ends_ms AND NEW.created_ms BETWEEN unixepoch('now')*1000-5000 AND unixepoch('now')*1000+999 AND g.status='active' AND g.draw_protocol_version=3 AND datetime(g.end_date||' '||g.end_time,'-180 minutes')>datetime('now') AND NOT EXISTS(SELECT 1 FROM giveaway_draws d WHERE d.giveaway_id=g.id) AND (SELECT COALESCE(SUM(a.amount),0) FROM rg_bonus_awards a WHERE a.campaign_id=c.id AND a.user_id=NEW.user_id)+NEW.amount<=c.cap AND (SELECT COALESCE(SUM(a.amount),0) FROM rg_bonus_awards a WHERE a.giveaway_id=g.id AND a.user_id=NEW.user_id)+NEW.amount<=200) BEGIN SELECT RAISE(ABORT,'invalid_bonus_award'); END;`);
  db.exec(`
+ CREATE INDEX IF NOT EXISTS rg_bonus_refs_inviter ON rg_bonus_refs(campaign_id,inviter);
+ CREATE INDEX IF NOT EXISTS rg_bonus_awards_user ON rg_bonus_awards(giveaway_id,user_id);
+ CREATE TRIGGER IF NOT EXISTS rg_bonus_ref_valid_insert BEFORE INSERT ON rg_bonus_refs
+ WHEN NOT EXISTS(SELECT 1 FROM rg_bonus_campaigns c JOIN giveaways g ON g.id=c.giveaway_id JOIN giveaway_participants p ON p.giveaway_id=g.id AND p.user_id=NEW.inviter
+ JOIN users u ON u.max_user_id=NEW.invitee
+ WHERE c.id=NEW.campaign_id AND c.kind='referral' AND c.state='scheduled' AND g.status='active' AND g.draw_protocol_version=3
+ AND NEW.invitee<>NEW.inviter AND NEW.invitee<>g.organizer_id AND NEW.created_ms>=c.starts_ms AND NEW.created_ms<c.ends_ms
+ AND datetime(g.end_date||' '||g.end_time,'-180 minutes')>datetime('now')
+ AND NOT EXISTS(SELECT 1 FROM giveaway_participants t WHERE t.giveaway_id=g.id AND t.user_id=NEW.invitee)
+ AND NOT EXISTS(SELECT 1 FROM giveaway_draws d WHERE d.giveaway_id=g.id))
+ BEGIN SELECT RAISE(ABORT,'invalid_bonus_ref'); END;
+ CREATE TRIGGER IF NOT EXISTS rg_bonus_award_source_guard BEFORE INSERT ON rg_bonus_awards
+ WHEN NOT EXISTS(SELECT 1 FROM rg_bonus_campaigns c WHERE c.id=NEW.campaign_id AND (
+ (c.kind='referral' AND EXISTS(SELECT 1 FROM rg_bonus_refs r JOIN giveaway_participants p ON p.giveaway_id=c.giveaway_id AND p.user_id=r.invitee WHERE r.campaign_id=c.id AND r.inviter=NEW.user_id AND NEW.source='ref:'||r.invitee AND r.inviter<>r.invitee
+ AND unixepoch(p.created_at)*1000>=r.created_ms-r.created_ms%1000 AND unixepoch(p.created_at)*1000>=c.starts_ms-c.starts_ms%1000 AND unixepoch(p.created_at)*1000<c.ends_ms))
+ OR (c.kind='active' AND NEW.source='active:'||NEW.user_id AND (SELECT COUNT(DISTINCT p.giveaway_id) FROM giveaway_participants p JOIN giveaways g ON g.id=p.giveaway_id WHERE p.user_id=NEW.user_id AND p.eligible_at_draw=1 AND g.status IN ('finished','completed') AND EXISTS(SELECT 1 FROM giveaway_draws d WHERE d.giveaway_id=g.id AND d.eligibility_verified=1) AND unixepoch(p.created_at)*1000>=c.starts_ms AND unixepoch(p.created_at)*1000<c.ends_ms)>=c.threshold)))
+ BEGIN SELECT RAISE(ABORT,'invalid_bonus_source'); END;
  CREATE UNIQUE INDEX IF NOT EXISTS rg_bonus_one_scheduled_kind ON rg_bonus_campaigns(giveaway_id,kind) WHERE state='scheduled';
  CREATE TRIGGER IF NOT EXISTS rg_bonus_campaign_terms_lock BEFORE UPDATE ON rg_bonus_campaigns
  WHEN OLD.state='scheduled' AND (
@@ -79,11 +96,12 @@ export function createPromotions(db, now=()=>Date.now()){
  if(!Number.isFinite(ts)||ts<Math.floor(r.created_ms/1000)*1000||ts<Math.floor(c.starts_ms/1000)*1000||ts>=c.ends_ms)return false;
  return award(c,r.inviter,'ref:'+invitee);
  });
+ const activeProgress=(c,u)=>db.prepare(`SELECT COUNT(DISTINCT p.giveaway_id) n FROM giveaway_participants p JOIN giveaways g ON g.id=p.giveaway_id WHERE p.user_id=? AND p.eligible_at_draw=1 AND g.status IN ('finished','completed') AND EXISTS(SELECT 1 FROM giveaway_draws d WHERE d.giveaway_id=g.id AND d.eligibility_verified=1) AND unixepoch(p.created_at)*1000>=? AND unixepoch(p.created_at)*1000<?`).get(u,c.starts_ms,c.ends_ms).n;
  const qualify=db.transaction((id,u)=>{
  const c=get(id);u=String(u);
  if(!active(c)||!open(c)||c.kind!=='active')return false;
  // Pilot condition: participation in N distinct completed giveaways in the campaign interval.
- const n=db.prepare(`SELECT COUNT(DISTINCT p.giveaway_id) n FROM giveaway_participants p JOIN giveaways g ON g.id=p.giveaway_id WHERE p.user_id=? AND p.eligible_at_draw=1 AND g.status IN ('finished','completed') AND EXISTS(SELECT 1 FROM giveaway_draws d WHERE d.giveaway_id=g.id AND d.eligibility_verified=1) AND unixepoch(p.created_at)*1000>=? AND unixepoch(p.created_at)*1000<?`).get(u,c.starts_ms,c.ends_ms).n;
+ const n=activeProgress(c,u);
  return n>=c.threshold&&award(c,u,'active:'+u);
  });
  const available=(gid,kind)=>db.prepare("SELECT * FROM rg_bonus_campaigns WHERE giveaway_id=? AND kind=? AND state='scheduled' AND starts_ms<=? AND ends_ms>? ORDER BY id").all(gid,kind,now(),now()).filter(open);
@@ -100,8 +118,11 @@ export function createPromotions(db, now=()=>Date.now()){
   const row=db.prepare('SELECT campaign_id,inviter FROM rg_bonus_invites WHERE code=?').get(code);
   if(!row)return null;
   const c=get(row.campaign_id);
-  if(!active(c)||!open(c)||!bind.immediate(c.id,row.inviter,uid))return null;
-  return {giveaway_id:c.giveaway_id};
+  if(!active(c)||!open(c))return null;
+  const previous=db.prepare('SELECT inviter FROM rg_bonus_refs WHERE campaign_id=? AND invitee=?').get(c.id,uid);
+  if(previous)return previous.inviter===row.inviter&&!joined(c.giveaway_id,uid)?{giveaway_id:c.giveaway_id,idempotent:true}:null;
+  if(!bind.immediate(c.id,row.inviter,uid))return null;
+  return {giveaway_id:c.giveaway_id,idempotent:false};
  });
  const onJoin=(gid,uid)=>{
   for(const c of available(gid,'referral'))confirm.immediate(c.id,uid);
@@ -117,6 +138,22 @@ export function createPromotions(db, now=()=>Date.now()){
   const bonus=Number(db.prepare('SELECT COALESCE(SUM(amount),0) n FROM rg_bonus_awards WHERE giveaway_id=? AND user_id=?').get(gid,String(uid)).n);
   return {base_tickets:1,bonus_tickets:bonus,total_tickets:1+bonus,referral_available:available(gid,'referral').length>0,active_available:available(gid,'active').length>0};
  };
+ const progress=(gid,uid)=>{
+  uid=String(uid);
+  const info=ticketInfo(gid,uid);if(!info)return null;
+  const rows=db.prepare("SELECT * FROM rg_bonus_campaigns WHERE giveaway_id=? AND state='scheduled' ORDER BY id").all(gid);
+  return {...info,campaigns:rows.map(c=>{
+   const earned=Number(db.prepare('SELECT COALESCE(SUM(amount),0) n FROM rg_bonus_awards WHERE campaign_id=? AND user_id=?').get(c.id,uid).n);
+   const live=active(c)&&open(c),remaining=Math.max(0,Math.min(c.cap-earned,200-info.bonus_tickets));
+   const base={kind:c.kind,title:c.title,reward:c.reward,cap:c.cap,earned,remaining,available:live,ends_ms:c.ends_ms};
+   if(c.kind==='referral'){
+    const counts=db.prepare(`SELECT COUNT(*) invited,COALESCE(SUM(CASE WHEN p.user_id IS NOT NULL THEN 1 ELSE 0 END),0) joined FROM rg_bonus_refs r LEFT JOIN giveaway_participants p ON p.giveaway_id=? AND p.user_id=r.invitee WHERE r.campaign_id=? AND r.inviter=?`).get(gid,c.id,uid);
+    return {...base,...counts,can_invite:live&&remaining>=c.reward};
+   }
+   const completed=activeProgress(c,uid);
+   return {...base,completed,threshold:c.threshold,can_claim:live&&earned===0&&remaining>=c.reward&&completed>=c.threshold};
+  })};
+ };
  const list=()=>db.prepare(`SELECT c.*,g.title giveaway_title,COALESCE((SELECT SUM(a.amount) FROM rg_bonus_awards a WHERE a.campaign_id=c.id),0) recorded_bonus FROM rg_bonus_campaigns c LEFT JOIN giveaways g ON g.id=c.giveaway_id ORDER BY c.id DESC LIMIT 200`).all();
- return {create,list,get,publicRules,schedule:id=>schedule.immediate(id),archive:id=>archive.immediate(id),ticketInfo,onJoin,issueInvite:(...a)=>issueInvite.immediate(...a),acceptInvite:(...a)=>acceptInvite.immediate(...a),claimActive:(...a)=>claimActive.immediate(...a),bind:(...a)=>bind.immediate(...a),confirm:(...a)=>confirm.immediate(...a),qualify:(...a)=>qualify.immediate(...a)};
+ return {create,list,get,progress,publicRules,schedule:id=>schedule.immediate(id),archive:id=>archive.immediate(id),ticketInfo,onJoin,issueInvite:(...a)=>issueInvite.immediate(...a),acceptInvite:(...a)=>acceptInvite.immediate(...a),claimActive:(...a)=>claimActive.immediate(...a),bind:(...a)=>bind.immediate(...a),confirm:(...a)=>confirm.immediate(...a),qualify:(...a)=>qualify.immediate(...a)};
 }

@@ -2371,9 +2371,16 @@ app.get('/api/bonuses/status',(req,res)=>{
  const available=!!db.prepare("SELECT 1 FROM rg_bonus_campaigns c JOIN giveaways g ON g.id=c.giveaway_id WHERE c.kind='referral' AND c.state='scheduled' AND c.starts_ms<=? AND c.ends_ms>? AND g.status='active' AND g.draw_protocol_version=3 AND datetime(g.end_date||' '||g.end_time,'-180 minutes')>datetime('now') AND NOT EXISTS(SELECT 1 FROM giveaway_draws d WHERE d.giveaway_id=g.id) LIMIT 1").get(now,now);
  res.json({referral_available:available});
 });
+app.get('/api/bonuses/progress/:id',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'Некорректный розыгрыш'});
+ const info=promotions.progress(id,a.userId);if(!info)return res.status(404).json({error:'Участие не найдено'});
+ res.setHeader('Cache-Control','no-store');res.json(info);
+});
 app.post('/api/bonuses/invite',(req,res)=>{
  const a=requireUser(req,res);if(!a)return;
  const id=Number(req.body?.giveaway_id);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'Некорректный розыгрыш'});
+ const progress=promotions.progress(id,a.userId);if(!progress?.campaigns.some(c=>c.kind==='referral'&&c.can_invite))return res.status(409).json({error:'Реферальная акция недоступна или лимит исчерпан'});
  const r=promotions.issueInvite(id,a.userId);if(!r)return res.status(409).json({error:'Реферальная акция недоступна'});
  res.setHeader('Cache-Control','no-store');res.json(r);
 });

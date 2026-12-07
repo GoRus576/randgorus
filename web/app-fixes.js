@@ -2496,7 +2496,37 @@ window.loadAdminAdvertising=async function(){
 
 (function(){
  async function request(url,body){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Ошибка');return d;}
- window.rgBonusInvite=async id=>{try{const d=await request('/api/bonuses/invite',{giveaway_id:id});prompt('Код приглашения. Друг должен ввести его до участия в розыгрыше.',d.code);}catch(e){showNotice(e.message);}};
+ window.rgOpenBonusProgress=async function(id){
+  const p=window.openProfileWindow('Мои бонусные номерки','bonus_progress');if(!p)return;
+  p.dataset.bonusGiveaway=String(id);
+  const current=()=>p.dataset.section==='bonus_progress'&&p.dataset.bonusGiveaway===String(id)&&document.getElementById('profileWindow')?.classList.contains('show');
+  const add=(parent,t,tag='p')=>{const el=document.createElement(tag);el.textContent=t;parent.append(el);return el;};
+  const btn=(parent,t,fn)=>{const b=add(parent,t,'button');b.type='button';b.className='secondary';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){showNotice(e.message);}finally{b.disabled=false;}};return b;};
+  try{
+   const r=await fetch('/api/bonuses/progress/'+Number(id),{cache:'no-store'}),d=await r.json();if(!r.ok)throw Error(d.error||'Ошибка');
+   if(!current())return;document.querySelectorAll('[data-rg-bonus-count="'+Number(id)+'"]').forEach(el=>{el.textContent='Ваших номерков: '+d.total_tickets;});p.replaceChildren();add(p,'Всего номерков: '+d.total_tickets,'h3');add(p,'Основной: '+d.base_tickets+' · бонусных: '+d.bonus_tickets);
+   add(p,'Бонус увеличивает шанс, но не гарантирует выигрыш. Один участник может победить только один раз. Перед жеребьёвкой проверяются обязательные подписки.','small');
+   for(const c of d.campaigns){
+    const card=add(p,'','div');card.className='admin-item';add(card,c.title,'h4');add(card,'Начислено: '+c.earned+' · '+(c.available?'Акция действует':'Начисление недоступно'));
+    if(c.kind==='referral'){
+     add(card,'Приняли приглашение: '+c.invited+' · вступили в розыгрыш: '+c.joined);add(card,'Доступно бонусных номерков: '+c.remaining);
+     if(c.can_invite)btn(card,'Получить код приглашения',async()=>{
+      const v=await request('/api/bonuses/invite',{giveaway_id:Number(id)});if(!current())return;card.querySelector('[data-invite-code]')?.remove();
+      const codeBox=add(card,'','div');codeBox.dataset.inviteCode='1';add(codeBox,'Передайте код другу. Он должен ввести его до участия и выполнить условия розыгрыша.','small');
+      const code=document.createElement('input');code.type='text';code.readOnly=true;code.value=v.code;code.setAttribute('aria-label','Код приглашения');code.style.width='100%';codeBox.append(code);
+      btn(codeBox,'Копировать код',async()=>{try{if(!navigator.clipboard?.writeText)throw Error();await navigator.clipboard.writeText(code.value);showNotice('Код скопирован');}catch{code.focus();code.select();showNotice('Выделен код. Скопируйте его вручную.');}});
+     });
+    }else{
+     add(card,'Подтверждённых завершённых розыгрышей: '+c.completed+' из '+c.threshold);
+     add(card,c.earned?'Бонус уже получен':'Бонус +'+c.reward+' начисляется один раз за акцию');
+     if(c.can_claim)btn(card,'Получить +'+c.reward+' номерка',async()=>{const v=await request('/api/bonuses/claim-active',{giveaway_id:Number(id)});showNotice(v.awarded?'Начислено номерков: '+v.awarded:'Нового бонуса нет');if(current())await window.rgOpenBonusProgress(id);});
+    }
+   }
+   if(!d.campaigns.length)add(p,'Для этого розыгрыша нет бонусных акций.');
+   btn(p,'Обновить',()=>window.rgOpenBonusProgress(id));
+  }catch(e){if(current())p.textContent='Ошибка: '+e.message;}
+ };
+ window.rgBonusInvite=async id=>window.rgOpenBonusProgress(id);
  window.rgClaimActive=async id=>{try{const d=await request('/api/bonuses/claim-active',{giveaway_id:id});showNotice(d.awarded?'Начислено номерков: '+d.awarded:'Пока нет нового бонуса');await window.loadParticipationsCards?.();}catch(e){showNotice(e.message);}};
  window.rgAcceptBonusInvite=async()=>{const code=prompt('Введите код приглашения');if(!code)return;try{const d=await request('/api/bonuses/accept',{code});showNotice('Приглашение принято. Вступите в розыгрыш.');if(typeof window.openContestPage==='function')window.openContestPage(d.giveaway_id);}catch(e){showNotice(e.message);}};
 })();
