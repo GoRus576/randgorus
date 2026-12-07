@@ -137,12 +137,14 @@ app.disable('x-powered-by');
 app.set('trust proxy', 'loopback');
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  if(req.secure)res.setHeader('Strict-Transport-Security','max-age=31536000');
+  if(req.path.startsWith('/api/'))res.setHeader('Cache-Control','no-store, private');
+
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline' https://st.max.ru; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://max.ru https://*.max.ru; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self' https://max.ru https://*.max.ru; upgrade-insecure-requests");
   next();
 });
-app.use(express.json({ limit: '8mb' }));
 app.use((req,res,next)=>{
   if (!req.path.startsWith('/api/')) return next();
   if (req.path === '/api/health' || req.path === '/api/auth/max') return next();
@@ -151,6 +153,15 @@ app.use((req,res,next)=>{
   const moderatorSelfService = (req.method==='GET' && req.path==='/api/legal/status') || (req.method==='POST' && req.path==='/api/legal/accept');
   if(session.userId!==ADMIN_ID && (!moderators.rights(session.userId).length || !(req.path.startsWith('/api/admin/') || ['/api/auth/session','/api/auth/logout'].includes(req.path) || moderatorSelfService))) return res.status(403).json({error:'Доступ запрещён'});
   return next();
+});
+
+// Authenticate before allocating memory for request bodies. MAX login requires only a small payload.
+const authJson=express.json({limit:'32kb'});
+const apiJson=express.json({limit:'8mb'});
+app.use((req,res,next)=>{
+ if(!req.path.startsWith('/api/'))return next();
+ if(req.path==='/api/auth/max')return authJson(req,res,next);
+ return apiJson(req,res,next);
 });
 
 const validatePositiveRouteInt = (req, res, next, value) => {
@@ -544,7 +555,7 @@ function readSession(req) {
   cleanSessions();
   const header = String(req.headers.authorization || '');
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-  if (!token) return null;
+  if (!/^[a-f0-9]{64}$/.test(token)) return null;
   let session = sessions.get(token);
   const tokenHash = hashSessionToken(token);
   if (session && session.expiresAt > Date.now()) {
@@ -680,6 +691,10 @@ function validateMaxInitData(initData) {
   const hashes = params.getAll('hash');
   if (hashes.length !== 1) throw new Error('Некорректная подпись MAX');
   const providedHash = hashes[0];
+  if(!/^[a-fA-F0-9]{64}$/.test(providedHash))throw Error('Некорректная подпись MAX');
+  const keys=new Set();
+  for(const key of params.keys()){if(keys.has(key))throw Error('Повторяющийся параметр MAX');keys.add(key);}
+
   const entries = [];
   for (const [key, value] of params.entries()) if (key !== 'hash') entries.push([key, value]);
   entries.sort((a, b) => a[0].localeCompare(b[0]));
@@ -689,13 +704,15 @@ function validateMaxInitData(initData) {
   const a = Buffer.from(calculated, 'hex');
   const b = Buffer.from(providedHash, 'hex');
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) throw new Error('Подпись MAX не прошла проверку');
-  const authDate = Number(params.get('auth_date') || 0);
+  const rawDate=params.get('auth_date')||'';
+  if(!/^\d{1,12}$/.test(rawDate))throw Error('Некорректное время входа MAX');
+  const authDate=Number(rawDate);
   const now = Math.floor(Date.now() / 1000);
   if (!authDate || authDate > now + 300 || now - authDate > MAX_INIT_AGE_SEC) throw new Error('Сессия MAX устарела. Откройте приложение заново');
   let user;
   try { user = JSON.parse(params.get('user') || '{}'); } catch { throw new Error('Некорректные данные пользователя MAX'); }
   const id = String(user?.id ?? user?.user_id ?? '');
-  if (!/^\d+$/.test(id)) throw new Error('Не удалось определить пользователя MAX');
+  if (!/^[1-9]\d{0,15}$/.test(id)||!Number.isSafeInteger(Number(id))) throw new Error('Не удалось определить пользователя MAX');
   return { id, firstName: String(user?.first_name || user?.name || ''), avatarUrl: extractMaxAvatarUrl(user), raw: user };
 }
 
@@ -2170,12 +2187,7 @@ app.get('/api/chat/:giveawayId/stream', (req, res) => {
   res.on('error', cleanup);
 });
 
-app.use((err, req, res, next) => {
-  if(String(err?.message||'').includes('bonus_terms_locked'))return res.status(409).json({error:'Условия утверждённой акции защищены от изменения'});
-  if (err?.type === 'entity.too.large' || err?.status === 413) return res.status(413).json({ error: 'Данные слишком большие. Уменьшите фотографию и повторите' });
-  console.error('Web error:', err);
-  res.status(500).json({ error: 'Внутренняя ошибка сервера' });
-});
+
 
 // Advertising inventory and explicitly enabled home and catalog placements; no payment execution.
 db.exec(`CREATE TABLE IF NOT EXISTS rg_ad_placements (
@@ -2544,6 +2556,18 @@ app.post('/api/admin/maintenance/:id/cancel',(req,res)=>{
 app.get('/api/admin/backup-status',(req,res)=>{
  if(!requireAdmin(req,res))return;res.setHeader('Cache-Control','no-store');
  try{const d=JSON.parse(fs.readFileSync(BACKUP_STATUS_FILE,'utf8'));res.json({ok:d.ok===true,latest:d.latest??null,bytes:d.bytes??null,count:d.count??null,retention_days:d.retention_days??14,files_verified:d.files_verified??null,restore_verified:d.restore_verified===true,failed_at:d.failed_at??null});}catch{res.json({ok:false,restore_verified:false});}
+});
+
+// Register after every route, including later feature modules. Do not log request bodies,
+// authentication data or upstream response objects from parser errors.
+app.use((err,req,res,next)=>{
+ if(res.headersSent)return next(err);
+ if(err?.type==='entity.parse.failed')return res.status(400).json({error:'Некорректный JSON'});
+ if(err?.type==='entity.too.large'||err?.status===413)return res.status(413).json({error:'Данные слишком большие. Уменьшите фотографию и повторите'});
+ if(err?.status===415)return res.status(415).json({error:'Неподдерживаемый формат запроса'});
+ if(String(err?.message||'').includes('bonus_terms_locked'))return res.status(409).json({error:'Условия утверждённой акции защищены от изменения'});
+ console.error('Web request failed:',req.method,err?.name==='TypeError'?'TypeError':'RequestError');
+ res.status(500).json({error:'Внутренняя ошибка сервера'});
 });
 
 const server = app.listen(RG_PORT, '127.0.0.1', () => console.log('RandGoRus web server: http://127.0.0.1:'+RG_PORT));

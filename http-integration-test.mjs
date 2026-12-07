@@ -43,6 +43,7 @@ async function call(route,status,token,body){
  const headers={};if(token)headers.Authorization='Bearer '+token;
  if(body!==undefined)headers['Content-Type']='application/json';
  const response=await fetch('http://127.0.0.1:'+port+route,{headers,method:body===undefined?'GET':'POST',body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(5000)});
+ if(route.startsWith('/api/'))assert.match(response.headers.get('cache-control')||'',/no-store/);
  const raw=await response.text();
  assert.equal(response.status,status,route+' expected '+status+' got '+response.status+' '+raw.slice(0,200));
  count++;
@@ -68,8 +69,22 @@ try{
  await login(100,401,data(100).replace('QA+only','changed'));
  await login(100,401,data(100)+'&hash=bad');
  await login(100,401,'');
+ // Valid synthetic signatures with ambiguous fields must still fail validation.
+ const signed=params=>{params.delete('hash');const secret=crypto.createHmac('sha256','WebAppData').update(synthetic).digest();const material=[...params].sort((a,b)=>a[0].localeCompare(b[0])).map(([k,v])=>k+'='+v).join('\n');params.set('hash',crypto.createHmac('sha256',secret).update(material).digest('hex'));return params.toString();};
+ const duplicate=new URLSearchParams(data(100));duplicate.append('user',JSON.stringify({id:100}));await login(100,401,signed(duplicate));
+ const fractional=new URLSearchParams(data(100));fractional.set('auth_date',String(Math.floor(Date.now()/1000)+0.5));await login(100,401,signed(fractional));
+ await login(0,401);await login('9007199254740993',401);
+ await login(100,401,data(100)+'zz');
+ const rawPost=async(route,body,status,token)=>{const r=await fetch('http://127.0.0.1:'+port+route,{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body});assert.equal(r.status,status,route);assert.match(r.headers.get('cache-control')||'',/no-store/);await r.json();count++;};
+ await rawPost('/api/admin/organizer-referral/settings','{bad',401);
+ await rawPost('/api/auth/max','{bad',400);
+ await rawPost('/api/auth/max',JSON.stringify({initData:'x'.repeat(40000)}),413);
  const owner=(await login(100)).token;
  assert.ok(owner);
+ await rawPost('/api/admin/organizer-referral/settings','{bad',400,owner);
+ await call('/api/auth/session',401,'not-a-token');
+ assert.ok(!log.includes('{bad'));
+
  await call('/api/prize-growth',401);
  await call('/api/admin/prize-growth',401);
  const growth=await call('/api/prize-growth',200,owner);
