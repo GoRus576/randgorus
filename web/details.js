@@ -17,6 +17,12 @@ function rgParticipationLegalNotice() {
   return '<div class="rg-participation-legal">⚠️ Нажимая «Участвовать», вы соглашаетесь с Политикой конфиденциальности RandGoRus и передачей публичных данных вашего профиля организатору розыгрыша.</div>';
 }
 
+function rgRequiredChannelsBlock(g){
+  if(!Array.isArray(g.required_channels)||!g.required_channels.length)return '';
+  const channels=[{link:g.channel_url,title:'Основной канал'},...g.required_channels];
+  const links=channels.map((c,i)=>{const url=rgSafeMaxChannelLink(c.link);return url?'<p><a target="_blank" rel="noopener noreferrer" href="'+escapeHtml(url)+'" style="color:var(--gold);overflow-wrap:anywhere">'+(i+1)+'. '+escapeHtml(c.title||url)+'</a></p>':'';}).join('');
+  return '<div class="conditions"><b>📢 Обязательные каналы</b><p>Для участия и допуска к жеребьёвке необходимо быть подписанным на все каналы.</p>'+links+'</div>';
+}
 function rgParticipationAction(g) {
   const completed = g.status === 'completed' || g.status === 'finished';
   if (g.status === 'suspended') return '<div class="completed-info">⚠️ КОНКУРС ВРЕМЕННО ПРИОСТАНОВЛЕН<br><small>Участие возобновится после восстановления обязательного канала</small></div>';
@@ -94,7 +100,7 @@ async function show(id) {
       '<div class="modaltitle">'+escapeHtml(g.title||'Без названия')+'</div>'+
       '<div class="modalmeta"><div>🎁 Приз: <strong>'+escapeHtml(g.prize||'Не указан')+'</strong></div><div>🏆 Победителей: <strong>'+Number(g.winners_count||1)+'</strong></div><div>👥 Участников: <strong>'+Number(g.participants||0).toLocaleString('ru-RU')+'</strong></div><div>⏳ Окончание: <strong>'+escapeHtml(g.end_date||'—')+(g.end_time?' '+escapeHtml(g.end_time)+rgTimezoneLabel(g):'')+'</strong></div></div>'+rgGrowthPrizeBlock(g)+
       '<div class="conditions"><b>📋 Условия участия</b><br>'+escapeHtml(g.description||'Условия участия не указаны.')+'</div>'+
-      rgBonusRulesBlock(g) + rgFairnessCommitmentBlock(g) + rgResultsBlock(g) + rgParticipationAction(g) + rgReportAction(g) + chatBtn;
+      rgRequiredChannelsBlock(g) + rgBonusRulesBlock(g) + rgFairnessCommitmentBlock(g) + rgResultsBlock(g) + rgParticipationAction(g) + rgReportAction(g) + chatBtn;
     document.getElementById('modal').classList.add('show');
     rgHydratePrizeImages(document.getElementById('modalContent'));
   } catch (e) { showNotice('Ошибка соединения с сервером'); }
@@ -207,7 +213,7 @@ async function openContestPage(id) {
   try {
     const r=await fetch('/api/giveaways/'+Number(id)), g=await r.json(); if(!r.ok)throw Error(g.error||'Ошибка получения данных');
     await window.rgAuthReady;
-    box.innerHTML=rgGiveawayPhoto(g,'contest-photo')+'<h1 class="contest-title">'+escapeHtml(g.title||'Без названия')+'</h1><div class="contest-meta"><div>🎁 Приз<strong>'+escapeHtml(g.prize||'Не указан')+'</strong></div><div>🏆 Победителей<strong>'+Number(g.winners_count||1)+'</strong></div><div>👥 Участников<strong>'+Number(g.participants||0).toLocaleString('ru-RU')+'</strong></div><div>⏳ Окончание<strong>'+escapeHtml(g.end_date||'Дата уточняется')+(g.end_time?' '+escapeHtml(g.end_time)+rgTimezoneLabel(g):'')+'</strong></div></div><div class="contest-description"><b>📋 Условия участия</b><p>'+escapeHtml(g.description||'Условия участия не указаны.')+'</p></div>'+rgBonusRulesBlock(g)+rgFairnessCommitmentBlock(g)+rgResultsBlock(g)+rgParticipationAction(g)+rgReportAction(g)+(g.is_participant?'<button class="chat-organizer-btn" onclick="openGiveawayChat('+Number(g.id)+')">💬 НАПИСАТЬ ОРГАНИЗАТОРУ</button>':'');
+    box.innerHTML=rgGiveawayPhoto(g,'contest-photo')+'<h1 class="contest-title">'+escapeHtml(g.title||'Без названия')+'</h1><div class="contest-meta"><div>🎁 Приз<strong>'+escapeHtml(g.prize||'Не указан')+'</strong></div><div>🏆 Победителей<strong>'+Number(g.winners_count||1)+'</strong></div><div>👥 Участников<strong>'+Number(g.participants||0).toLocaleString('ru-RU')+'</strong></div><div>⏳ Окончание<strong>'+escapeHtml(g.end_date||'Дата уточняется')+(g.end_time?' '+escapeHtml(g.end_time)+rgTimezoneLabel(g):'')+'</strong></div></div><div class="contest-description"><b>📋 Условия участия</b><p>'+escapeHtml(g.description||'Условия участия не указаны.')+'</p></div>'+rgRequiredChannelsBlock(g)+rgBonusRulesBlock(g)+rgFairnessCommitmentBlock(g)+rgResultsBlock(g)+rgParticipationAction(g)+rgReportAction(g)+(g.is_participant?'<button class="chat-organizer-btn" onclick="openGiveawayChat('+Number(g.id)+')">💬 НАПИСАТЬ ОРГАНИЗАТОРУ</button>':'');
     rgHydratePrizeImages(box);
     window.scrollTo(0,0);
   } catch(e){ box.innerHTML='<div class="contest-loading">'+escapeHtml(e.message||'Не удалось открыть конкурс')+'</div>'; }

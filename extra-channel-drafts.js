@@ -19,6 +19,7 @@ export function createExtraChannelDrafts(db){
   if(!idOk(id))fail('Некорректный ID розыгрыша');
   const g=db.prepare('SELECT id,title,status,organizer_id,channel_chat_id,channel_url FROM giveaways WHERE id=?').get(id);
   if(!g||(uid!==undefined&&String(g.organizer_id)!==String(uid)))fail('Розыгрыш не найден',404);
+  if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rg_extra_channel_publications'").get()&&db.prepare('SELECT 1 FROM rg_extra_channel_publications WHERE giveaway_id=?').get(id))fail('Опубликованные обязательные каналы изменять нельзя',409);
   if(g.status!=='pending'||db.prepare('SELECT 1 FROM giveaway_participants WHERE giveaway_id=? LIMIT 1').get(id))fail('Дополнительные каналы доступны только для заявки без участников',409);
   return g;
  };

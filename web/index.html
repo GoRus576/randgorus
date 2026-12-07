@@ -183,7 +183,7 @@ html:not(.rg-booting) #rgStartupLoader{display:none!important}
 @media(max-width:600px){#adminWindow{padding:8px!important}#adminWindow .rg-admin-window-box{min-height:calc(100dvh - 16px)!important;max-height:calc(100dvh - 16px)!important;border-radius:14px!important}#adminWindowContent .rg-legal-admin-form{padding:12px!important;gap:11px!important}}
 </style>
 <div id="notice"></div>
-<script src="actions.js?v=20260912-89"></script><script src="details.js?v=20260912-89"></script><div id="photoEditor" class="photo-editor"><div class="photo-editor-box"><h3>🖼️ Настройте фото приза</h3><p>Перетаскивайте фото и меняйте масштаб. Рамка показывает результат.</p><div id="cropStage" class="crop-stage"><img id="cropImage"></div><input id="cropZoom" type="range" min="1" max="3" step="0.01" value="1"><div class="crop-actions"><button type="button" onclick="closePhotoEditor()">Отмена</button><button type="button" class="create-btn" onclick="savePhotoCrop()">✅ Готово</button></div></div></div><script src="catalog.js?v=20260912-89"></script>
+<script src="actions.js?v=20261207-multi-1"></script><script src="details.js?v=20261207-multi-1"></script><div id="photoEditor" class="photo-editor"><div class="photo-editor-box"><h3>🖼️ Настройте фото приза</h3><p>Перетаскивайте фото и меняйте масштаб. Рамка показывает результат.</p><div id="cropStage" class="crop-stage"><img id="cropImage"></div><input id="cropZoom" type="range" min="1" max="3" step="0.01" value="1"><div class="crop-actions"><button type="button" onclick="closePhotoEditor()">Отмена</button><button type="button" class="create-btn" onclick="savePhotoCrop()">✅ Готово</button></div></div></div><script src="catalog.js?v=20260912-89"></script>
 <script>
 window.rgAuthReady?.then(()=>{if(window.RG_USER_ID)document.documentElement.classList.add('max-app')});
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));b.classList.add('active');window.setSort(b.dataset.sort)}));
@@ -1035,7 +1035,7 @@ input:focus,textarea:focus,select:focus{border-color:#d4af37!important;box-shado
 @media(min-width:700px){.participations-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.participation-card{grid-template-columns:105px minmax(0,1fr)}.participation-card>img,.participation-no-photo{width:105px;height:135px}}
 </style>
 
-<script src="/app-fixes.js?v=20260912-89"></script>
+<script src="/app-fixes.js?v=20261207-multi-1"></script>
 <style id="rg-admin-three-tabs-fix">#adminView .admin-actions{grid-template-columns:repeat(3,minmax(0,1fr))!important}@media(max-width:700px){#adminView .admin-actions{grid-template-columns:1fr!important}}</style>
 
 <style id="rg-my-giveaway-edit-style">

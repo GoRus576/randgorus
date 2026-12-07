@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import Database from 'better-sqlite3';
+import {initializeDatabase} from './db-schema.js';
+import {createPromotions} from './promotions.js';
+import {createExtraChannelDrafts} from './extra-channel-drafts.js';
+import {createRequiredChannelRuntime} from './required-channel-runtime.js';
+import {confirmedMemberIds} from './required-max-channels.js';
+import {confirmedChannelOwner} from './channel-ownership.js';
+import {commitmentForActivation} from './draw-proof.js';
+const db=new Database(':memory:');initializeDatabase(db);const promotions=createPromotions(db);
+db.exec('CREATE TABLE rg_blocks(platform TEXT,kind TEXT,target_id TEXT,revoked_at TEXT)');
+const drafts=createExtraChannelDrafts(db),requiredChannelRuntime=createRequiredChannelRuntime(db,{publicationEnabled:true});
+db.prepare("INSERT INTO users(max_user_id,first_name) VALUES('100','QA participant'),('200','QA organizer'),('300','QA participant 2')").run();
+const ins=db.prepare("INSERT INTO channels(chat_id,owner_user_id,title,link,normalized_link,is_channel,bot_is_admin,active) VALUES(?,?,?,?,?,1,1,1)");
+for(const id of [-881,-882,-883])ins.run(id,'200','QA channel '+id,'https://max.ru/qa-multi-'+Math.abs(id),'max.ru/qa-multi-'+Math.abs(id));
+const gid=Number(db.prepare("INSERT INTO giveaways(title,description,prize,end_date,end_time,winners_count,status,delivery_type,organizer_id,winner_mode,timezone_offset,channel_url,channel_chat_id) VALUES('QA multi bot','QA terms','QA prize','2099-01-01','12:00',1,'pending','Доставка','200','auto',180,'https://max.ru/qa-multi-881',-881)").run().lastInsertRowid);
+db.prepare("UPDATE giveaways SET image_url=?,image_path=?,image_mime='image/jpeg',image_ai_version='manual-crop-v1',image_ai_processed_at=datetime('now') WHERE id=?").run('/api/giveaways/'+gid+'/image',gid+'.jpg',gid);
+drafts.grant(gid,2,'QA','100');const plan=drafts.plan(gid,'200',[-882,-883]);drafts.save(gid,'200',[-882,-883],plan.channels);
+let mode='all',disabled=new Set(),handler,events=0;
+const bot={action:(_re,fn)=>handler=fn,api:{
+ getChat:async id=>({type:'channel',owner_id:200,title:'QA channel '+id,link:'https://max.ru/qa-multi-'+Math.abs(id)}),
+ getChatMembership:async id=>{if(mode==='transient'&&id===-882)throw Error('MAX 429');return {is_admin:!disabled.has(id)};},
+ getChatMembers:async(id,{user_ids:ids})=>{if(ids.length===1&&ids[0]===200)return {members:[{user_id:200,is_owner:true}]};if(mode==='malformed'&&id===-882)return {};return {members:ids.filter(uid=>uid===300||uid===100&&!(id!==-881&&mode==='missing')).map(user_id=>({user_id}))};}
+}};
+const ownershipApi={members:(id,uid)=>bot.api.getChatMembers(id,{user_ids:[uid],count:1})};
+const Keyboard={button:{link:(text,link)=>({text,link}),callback:(text,data)=>({text,data})},inlineKeyboard:rows=>rows};
+const src=fs.readFileSync(new URL('./index.js',import.meta.url),'utf8');
+const fn=name=>{const re=new RegExp('(?:async )?function '+name+'\\(');const m=re.exec(src);assert.ok(m,name);return src.slice(m.index,src.indexOf('\n}',m.index)+2);};
+const start=src.indexOf('bot.action(/^participate_'),end=src.indexOf("\nbot.action('bot_organizer_legal_gate'",start);assert.ok(start>=0&&end>start);
+const c=vm.createContext({db,bot,requiredChannelRuntime,confirmedMemberIds,confirmedChannelOwner,ownershipApi,commitmentForActivation,Keyboard,promotions,ADMIN_ID:'100',normalizeMaxLink:v=>v,escapeHtml:v=>String(v),giveawayReadyForPublication:()=>true,giveawayExpired:()=>false,recordGiveawayEvent:()=>++events,recordGiveawayMetric:()=>{},enqueueNotification:()=>{},processNotificationOutbox:async()=>{},publishGiveawayToMainChannel:async()=>({ok:true}),saveUser:()=>{},getUserId:ctx=>ctx.uid,console:{error:()=>{}}});
+vm.runInContext(['verifyGiveawayChannel','isSubscribed','requiredChannelApi','eligibleParticipantsAtDraw','approveGiveaway','addParticipantAtomic','participantsFor','pauseGiveawaysForChannel','auditActiveGiveawayChannels'].map(fn).join('\n')+'\nlet channelAuditCursor=0;\n'+src.slice(start,end)+'\nglobalThis.approve=approveGiveaway;globalThis.audit=auditActiveGiveawayChannels;globalThis.pause=pauseGiveawaysForChannel;globalThis.eligible=eligibleParticipantsAtDraw;',c);
+const row=()=>db.prepare('SELECT * FROM giveaways WHERE id=?').get(gid);
+disabled.add(-882);assert.equal((await c.approve(gid)).ok,false);assert.equal(row().status,'pending');
+disabled.clear();assert.equal((await c.approve(gid)).ok,true);assert.equal(row().status,'active');
+const replies=[];const join=uid=>handler({match:['',String(gid)],uid:String(uid),reply:async(text,options)=>{replies.push({text,options});}});
+mode='missing';await join(100);assert.equal(replies.at(-1).options.attachments[0].length,3);assert.equal(db.prepare('SELECT COUNT(*) n FROM giveaway_participants').get().n,0);
+mode='malformed';await join(100);assert.equal(db.prepare('SELECT COUNT(*) n FROM giveaway_participants').get().n,0);
+mode='all';await join(100);await join(300);assert.equal(db.prepare('SELECT COUNT(*) n FROM giveaway_participants').get().n,2);
+assert.equal(await c.pause(-882,'QA removal'),1);assert.equal(row().status,'suspended');
+disabled.add(-883);await c.audit();assert.equal(row().status,'suspended');
+disabled.clear();mode='transient';await c.audit();assert.equal(row().status,'suspended');
+mode='all';await c.audit();assert.equal(row().status,'active');
+disabled.add(-883);await c.audit();assert.equal(row().status,'suspended');
+disabled.clear();await c.audit();assert.equal(row().status,'active');
+mode='missing';const eligible=await c.eligible(row());assert.deepEqual(Array.from(eligible.eligible),['300']);
+mode='malformed';await assert.rejects(c.eligible(row()),/Жеребьёвка отложена/);
+assert.equal(db.prepare('SELECT COUNT(*) n FROM giveaway_participants').get().n,2);
+db.close();
+console.log('Multi-channel bot flow: moderation, join, subscription errors, suspend on extra loss, restore only all channels, draw eligibility OK');

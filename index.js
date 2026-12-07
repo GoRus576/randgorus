@@ -14,6 +14,7 @@ import { validMaxId, confirmedChannelOwner, inspectOwnedChannel } from './channe
 import { commitmentForActivation, computeDrawOutcome, DRAW_PROTOCOL_VERSION } from './draw-proof.js';
 import { readBonusWeights } from './weighted-draw.js';
 import { confirmedMemberIds } from './required-max-channels.js';
+import { createRequiredChannelRuntime } from './required-channel-runtime.js';
 import { createExtraChannelDrafts } from './extra-channel-drafts.js';
 
 process.umask(0o077);
@@ -47,6 +48,8 @@ const DB_PATH = process.env.RG_DB_PATH || 'randgorus.db';
 const db = new Database(DB_PATH);
 initializeDatabase(db);
 const extraChannelDrafts=createExtraChannelDrafts(db);
+const requiredChannelRuntime=createRequiredChannelRuntime(db,{publicationEnabled:process.env.RG_MULTI_CHANNEL_PUBLICATION==='1'});
+console.log('Multi-channel publication enabled:',requiredChannelRuntime.publicationEnabled);
 const maintenance=createMaintenance(db);
 const promotions=createPromotions(db);
 const notificationQueue=createNotificationQueue(db);
@@ -638,11 +641,12 @@ function giveawayExpired(g) {
   return Number.isFinite(ms) && Date.now() >= ms;
 }
 
-function addParticipantAtomic(giveawayId, userId) {
+function addParticipantAtomic(giveawayId, userId, verifiedChannels) {
   const tx = db.transaction(() => {
-    const current = db.prepare('SELECT id,status,end_date,end_time,timezone_offset,organizer_id FROM giveaways WHERE id=?').get(Number(giveawayId));
+    const current = db.prepare('SELECT * FROM giveaways WHERE id=?').get(Number(giveawayId));
     if (!current) return { ok: false, reason: 'not_found' };
     if (current.status !== 'active') return { ok: false, reason: 'closed' };
+    if(requiredChannelRuntime.fingerprint(current)!==verifiedChannels)return {ok:false,reason:'closed'};
     if (giveawayExpired(current)) return { ok: false, reason: 'expired' };
     if (String(current.organizer_id || '') === String(userId)) return { ok: false, reason: 'organizer' };
     const inserted = db.prepare('INSERT OR IGNORE INTO giveaway_participants(giveaway_id,user_id) VALUES(?,?)').run(Number(giveawayId), String(userId));
@@ -819,7 +823,7 @@ async function resolveConnectedChannel(userId, channelUrl) {
   }
 }
 
-async function verifyGiveawayChannel(g) {
+async function verifyGiveawayChannel(g,strict=false) {
   if (!g?.channel_chat_id || !g?.organizer_id) return false;
   try {
     const chatId = Number(g.channel_chat_id);
@@ -834,6 +838,7 @@ async function verifyGiveawayChannel(g) {
     return true;
   } catch (e) {
     console.error('Giveaway channel check:', e.message);
+    if(strict&&![403,404].includes(Number(e.status||e.statusCode)))throw e;
     return false;
   }
 }
@@ -847,7 +852,7 @@ async function pauseGiveawaysForChannel(chatId, reason) {
   const id = Number(chatId);
   if (!Number.isFinite(id)) return 0;
   const textReason = String(reason || 'обязательный канал больше не подтверждён').slice(0, 500);
-  const rows = db.prepare("UPDATE giveaways SET status='suspended',suspended_reason=?,suspended_at=datetime('now') WHERE status='active' AND channel_chat_id=? RETURNING id,title,organizer_id").all(textReason, id);
+  const rows = db.prepare("UPDATE giveaways SET status='suspended',suspended_reason=?,suspended_at=datetime('now') WHERE status='active' AND (channel_chat_id=? OR EXISTS(SELECT 1 FROM rg_extra_channel_publications p,json_each(p.selected_json) j WHERE p.giveaway_id=giveaways.id AND json_extract(j.value,'$.chat_id')=?)) RETURNING id,title,organizer_id").all(textReason,id,id);
   if (!rows.length) return 0;
   for (const g of rows) {
     const eventId = recordGiveawayEvent(g.id, 'suspended', 'system', { reason: textReason, channel_chat_id: id });
@@ -906,7 +911,11 @@ async function auditActiveGiveawayChannels() {
       }
 
       for (const g of group) {
-        if (g.status !== 'suspended') continue;
+        let allOk=true;
+        for(const c of requiredChannelRuntime.extrasFor(g)){
+          if(!await verifyGiveawayChannel({...g,channel_chat_id:c.chat_id,channel_url:c.link},true)){allOk=false;await pauseGiveawaysForChannel(c.chat_id,'дополнительный обязательный канал не подтверждён');}
+        }
+        if(!allOk||g.status!=='suspended')continue;
         const resumed = db.prepare("UPDATE giveaways SET status='active',suspended_reason='',suspended_at=NULL WHERE id=? AND status='suspended'").run(g.id);
         if (!resumed.changes) continue;
         const eventId = recordGiveawayEvent(g.id, 'resumed', 'system', { channel_chat_id: chatId });
@@ -931,25 +940,13 @@ function participantsFor(giveawayId) {
   return db.prepare('SELECT user_id FROM giveaway_participants WHERE giveaway_id=? ORDER BY user_id').all(giveawayId).map(x => String(x.user_id));
 }
 
+function requiredChannelApi(g){
+  return {verifyBinding:c=>verifyGiveawayChannel({...g,channel_chat_id:c.chat_id,channel_url:c.link}),isMember:(c,uid)=>isSubscribed(c.chat_id,uid),members:(c,batch)=>bot.api.getChatMembers(c.chat_id,{user_ids:batch.map(Number),count:batch.length})};
+}
 async function eligibleParticipantsAtDraw(giveaway) {
-  const participants = participantsFor(giveaway.id);
-  if (!participants.length) return { participants, eligible: [], ineligible: [] };
-  if (!giveaway.channel_chat_id || !(await verifyGiveawayChannel(giveaway))) throw new Error('Перед жеребьёвкой не удалось подтвердить обязательный канал');
-  const subscribed = new Set();
-  const numericParticipants = participants.filter(x => /^\d+$/.test(x));
-  try {
-    for (let i = 0; i < numericParticipants.length; i += 100) {
-      const batch = numericParticipants.slice(i, i + 100).map(Number);
-      const response = await bot.api.getChatMembers(Number(giveaway.channel_chat_id), { user_ids: batch, count: batch.length });
-      for (const memberId of confirmedMemberIds(response,batch)) subscribed.add(memberId);
-    }
-  } catch (e) {
-    console.error('Draw subscription verification:', e.message);
-    throw new Error('MAX временно не подтвердил подписки участников. Жеребьёвка отложена');
-  }
-  const eligible = participants.filter(id => subscribed.has(id));
-  const ineligible = participants.filter(id => !subscribed.has(id));
-  return { participants, eligible, ineligible };
+  const participants=participantsFor(giveaway.id);
+  try{return await requiredChannelRuntime.eligible(giveaway,participants,requiredChannelApi(giveaway));}
+  catch(e){console.error('Draw subscription verification:',e.message);throw Error('MAX временно не подтвердил подписки участников. Жеребьёвка отложена');}
 }
 
 async function selectGiveawayWinners(giveawayId, mode = 'auto') {
@@ -963,6 +960,7 @@ async function selectGiveawayWinners(giveawayId, mode = 'auto') {
   if (initial.status !== 'active') throw new Error('Розыгрыш не активен');
   if (!giveawayExpired(initial)) throw new Error('Время розыгрыша ещё не закончилось');
 
+  const verifiedChannels=requiredChannelRuntime.fingerprint(initial);
   const eligibility = await eligibleParticipantsAtDraw(initial);
   const drawUuid = crypto.randomUUID();
   const tx = db.transaction(() => {
@@ -974,6 +972,7 @@ async function selectGiveawayWinners(giveawayId, mode = 'auto') {
     }
     if (g.status !== 'active') return { kind: 'invalid' };
 
+    if(requiredChannelRuntime.fingerprint(g)!==verifiedChannels||!giveawayExpired(g))return {kind:'stale'};
     const participants = participantsFor(id);
     if (participants.length !== eligibility.participants.length || participants.some((x, i) => x !== eligibility.participants[i])) return { kind: 'stale' };
     const claim = db.prepare("UPDATE giveaways SET status='finished' WHERE id=? AND status='active'").run(id);
@@ -1043,15 +1042,17 @@ async function approveGiveaway(id) {
   const g = db.prepare('SELECT * FROM giveaways WHERE id=?').get(Number(id));
   if (!g) return { ok: false, message: 'Розыгрыш не найден.' };
   if (g.status !== 'pending') return { ok: false, message: 'Этот розыгрыш уже обработан.' };
-  if(extraChannelDrafts.hasSelection(g.id))return {ok:false,message:'Дополнительные каналы сохранены в черновике. Многоканальная публикация пока недоступна.'};
+  let channelPlan;try{channelPlan=requiredChannelRuntime.prepareApproval(g);}catch(e){return {ok:false,message:e.message};}
   if (!giveawayReadyForPublication(g)) return { ok: false, message: 'Розыгрыш заполнен не полностью. Проверьте название, приз, условия, дату, время, канал, способ получения и настройки победителей.' };
   if (!g.channel_chat_id) return { ok: false, message: 'Обязательный канал ещё не подтверждён. Организатору нужно подключить канал.' };
-  if (!(await verifyGiveawayChannel(g))) return { ok: false, message: 'Обязательный канал не подтверждён. Проверьте владельца канала и права бота.' };
+  for(const c of channelPlan.channels)if(!await requiredChannelApi(g).verifyBinding(c))return {ok:false,message:'Обязательный канал не подтверждён. Проверьте владельца канала и права бота.'};
   if (giveawayExpired(g)) return { ok: false, message: 'Дата окончания уже прошла. Сначала измените дату.' };
   const participantCount = Number(db.prepare('SELECT COUNT(*) c FROM giveaway_participants WHERE giveaway_id=?').get(g.id)?.c || 0);
   const proof = commitmentForActivation({ secret: g.draw_seed_secret, commitment: g.draw_seed_commitment, protocolVersion: g.draw_protocol_version, participantCount });
   const committedAt = proof.created ? new Date().toISOString() : (g.draw_seed_committed_at || null);
-  const activated = db.prepare("UPDATE giveaways SET status='active',manual_draw_notified_at=NULL,suspended_reason='',suspended_at=NULL,rejection_reason='',draw_seed_secret=?,draw_seed_commitment=?,draw_seed_committed_at=?,draw_protocol_version=? WHERE id=? AND status='pending'").run(proof.secret, proof.commitment, committedAt, proof.protocolVersion, g.id);
+  let activated;
+  try{activated=db.transaction(()=>{requiredChannelRuntime.sealApproval(g,channelPlan);return db.prepare("UPDATE giveaways SET status='active',manual_draw_notified_at=NULL,suspended_reason='',suspended_at=NULL,rejection_reason='',draw_seed_secret=?,draw_seed_commitment=?,draw_seed_committed_at=?,draw_protocol_version=? WHERE id=? AND status='pending'").run(proof.secret, proof.commitment, committedAt, proof.protocolVersion, g.id);}).immediate();}catch(e){if(e.status)return {ok:false,message:e.message};throw e;}
+
   if (!activated.changes) return { ok: false, message: 'Статус розыгрыша уже изменился. Обновите список.' };
   recordGiveawayEvent(g.id, 'approved', ADMIN_ID, { from: 'pending', to: 'active', draw_protocol_version: proof.protocolVersion, draw_commitment: proof.commitment || null, committed_at: committedAt });
   recordGiveawayMetric(g.id, 'approved', ADMIN_ID);
@@ -1195,7 +1196,7 @@ bot.action(/^open_giveaway_(\d+)$/, async ctx => {
   if (!publicVisible && !isOrganizer && !isParticipant && !isAdminUser) return ctx.reply('❌ Розыгрыш не найден или пока недоступен.');
   if (publicVisible && userId) recordGiveawayMetric(g.id, 'view', userId);
   const rows = [];
-  if (g.channel_url && g.status === 'active' && !ended) rows.push([Keyboard.button.link('📢 Открыть обязательный канал', g.channel_url)]);
+  if(g.status==='active'&&!ended){for(const [i,c] of requiredChannelRuntime.channelList(g).entries())if(c.link)rows.push([Keyboard.button.link('📢 Обязательный канал '+(i+1),c.link)]);}
   if (g.status === 'active' && !ended && !isOrganizer && !isParticipant) rows.push([Keyboard.button.callback('🎉 УЧАСТВОВАТЬ', `participate_${g.id}`)]);
   if (publicVisible && !isOrganizer && !isAdminUser) rows.push([Keyboard.button.callback('⚠️ Пожаловаться', `report_${g.id}`)]);
   rows.push([Keyboard.button.callback('↩️ Назад', 'giveaways_sync')]);
@@ -1238,23 +1239,18 @@ bot.action(/^participate_(\d+)$/, async ctx => {
   if (giveawayExpired(g)) return ctx.reply('⏳ Время участия в этом розыгрыше уже закончилось.');
   if (String(g.organizer_id || '') === String(userId)) return ctx.reply('⚠️ Организатор не может участвовать в собственном розыгрыше.');
   if (db.prepare('SELECT 1 FROM giveaway_participants WHERE giveaway_id=? AND user_id=?').get(id, String(userId))) return ctx.reply('⚠️ Вы уже участвуете в этом розыгрыше.');
-  if (!g.channel_chat_id) return ctx.reply('⚠️ Организатору нужно подтвердить обязательный канал. Участие временно недоступно.');
-  if (g.channel_chat_id) {
-    try {
-      if (!(await verifyGiveawayChannel(g))) return ctx.reply('⚠️ Обязательный канал больше не подтверждён. Участие временно недоступно.');
-      if (!(await isSubscribed(g.channel_chat_id, userId))) {
-        const rows = [];
-        if (g.channel_url) rows.push([Keyboard.button.link('📢 ПОДПИСАТЬСЯ НА КАНАЛ', g.channel_url)]);
-        rows.push([Keyboard.button.callback('✅ ПРОВЕРИТЬ И УЧАСТВОВАТЬ', `participate_${g.id}`)]);
-        return ctx.reply('📢 <b>Сначала подпишитесь на обязательный канал.</b>\n\nПосле подписки нажмите «Проверить и участвовать».', { format: 'html', attachments: [Keyboard.inlineKeyboard(rows)] });
-      }
-    } catch (e) {
-      console.error('Subscription check:', e);
-      return ctx.reply('⚠️ Сейчас не удалось проверить подписку. Попробуйте ещё раз через несколько секунд.');
+  let verifiedChannels;
+  try{
+    verifiedChannels=requiredChannelRuntime.fingerprint(g);
+    const missing=await requiredChannelRuntime.missing(g,userId,requiredChannelApi(g));
+    if(missing.length){
+      const rows=missing.map((c,i)=>[Keyboard.button.link('📢 Подписаться на канал '+(i+1),c.link)]);
+      rows.push([Keyboard.button.callback('✅ ПРОВЕРИТЬ И УЧАСТВОВАТЬ',`participate_${g.id}`)]);
+      return ctx.reply('📢 <b>Подпишитесь на все обязательные каналы.</b>\n\nПосле подписки нажмите «Проверить и участвовать».',{format:'html',attachments:[Keyboard.inlineKeyboard(rows)]});
     }
-  }
+  }catch(e){console.error('Subscription check:',e.message);return ctx.reply('⚠️ Сейчас не удалось проверить все подписки. Попробуйте позже.');}
   try {
-    const joined = addParticipantAtomic(id, userId);
+    const joined = addParticipantAtomic(id, userId,verifiedChannels);
     if (!joined.ok) {
       if (joined.reason === 'not_found' || joined.reason === 'closed') return ctx.reply('❌ Этот розыгрыш уже недоступен для участия.');
       if (joined.reason === 'expired') return ctx.reply('⏳ Время участия в этом розыгрыше уже закончилось.');
@@ -1940,6 +1936,8 @@ bot.action(/^reject_reason_(\d+)_(photo|conditions|forbidden|channel|fraud|other
 
 bot.action(/^admin_manage_sync_(\d+)$/,async ctx=>{
   if(!isAdmin(ctx))return ctx.reply('❌ Доступ запрещён.');const id=Number(ctx.match[1]),g=db.prepare(`SELECT g.*,(SELECT COUNT(*) FROM giveaway_participants p WHERE p.giveaway_id=g.id) participants FROM giveaways g WHERE g.id=?`).get(id);if(!g)return ctx.reply('❌ Розыгрыш не найден.');
+  const review=requiredChannelRuntime.reviewDisplay(id);
+  const channelReview='\n📢 Основной канал: '+escapeHtml(g.channel_url||'—')+review.extra_channels.map((c,i)=>'\n'+(review.extra_channels_published?'Дополнительный канал ':'Черновик дополнительного канала ')+(i+1)+': '+escapeHtml(c.link)).join('');
   const rows=[];
   if(g.status==='pending') rows.push([Keyboard.button.callback('✅ Одобрить',`approve_${id}`),Keyboard.button.callback('❌ Отклонить',`reject_${id}`)]);
   if(g.status==='active'&&giveawayExpired(g)) rows.push([Keyboard.button.callback('🏁 Завершить и разыграть',`admin_complete_confirm_${id}`)]);
@@ -1948,7 +1946,7 @@ bot.action(/^admin_manage_sync_(\d+)$/,async ctx=>{
   if(!['finished','completed'].includes(String(g.status))&&Number(g.participants||0)===0) rows.push([Keyboard.button.callback('✏️ Редактировать',`admin_edit_sync_${id}`)]);
   if(!['finished','completed'].includes(String(g.status))&&Number(g.participants||0)===0) rows.push([Keyboard.button.callback('🗑️ Удалить',`admin_delete_sync_${id}`)]);
   rows.push([Keyboard.button.callback('💬 Чат',`open_chat_sync_${id}`)],[Keyboard.button.callback('↩️ К розыгрышам','admin_contests_sync')]);
-  await ctx.reply(`⚙️ <b>УПРАВЛЕНИЕ</b>\n\n${statusLabel(g.status)}\n🎁 ${escapeHtml(g.title||'')}\n🏆 ${Number(g.winners_count||1)}\n📅 ${escapeHtml(g.end_date||'—')} ${escapeHtml(g.end_time||'')} (МСК)`,{format:'html',attachments:[Keyboard.inlineKeyboard(rows)]});
+  await ctx.reply(`⚙️ <b>УПРАВЛЕНИЕ</b>\n\n${statusLabel(g.status)}\n🎁 ${escapeHtml(g.title||'')}\n🏆 ${Number(g.winners_count||1)}\n📅 ${escapeHtml(g.end_date||'—')} ${escapeHtml(g.end_time||'')} (МСК)${channelReview}`,{format:'html',attachments:[Keyboard.inlineKeyboard(rows)]});
 });
 
 bot.action(/^admin_edit_sync_(\d+)$/, async ctx => {

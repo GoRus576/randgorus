@@ -37,19 +37,27 @@ assert.equal(result.eligible.length,125);assert.equal(calls,8);
 console.log('Required MAX channels: validation, duplicate prevention, all-channel intersection, batch limits, transient errors, fail-closed checks OK');
 import fs from 'node:fs';
 import vm from 'node:vm';
+import Database from 'better-sqlite3';
+import {initializeDatabase} from './db-schema.js';
+import {createExtraChannelDrafts} from './extra-channel-drafts.js';
+import {createRequiredChannelRuntime} from './required-channel-runtime.js';
+const runtimeDb=new Database(':memory:');initializeDatabase(runtimeDb);createExtraChannelDrafts(runtimeDb);
+const requiredChannelRuntime=createRequiredChannelRuntime(runtimeDb);
+
 assert.deepEqual([...confirmedMemberIds({members:[{user_id:1}],marker:123},['1'])],['1']);
 // Exercise the actual existing single-channel bot/web handlers with mocked MAX results.
 for(const [file,memberName,bindingName] of [['index.js','isSubscribed','verifyGiveawayChannel'],['web/server.js','verifyChannelMember','verifyChannelBinding']]){
  const source=fs.readFileSync(new URL('./'+file,import.meta.url),'utf8');
  const memberStart=source.indexOf('async function '+memberName+'(');
  const memberEnd=source.indexOf('\n}',memberStart)+2;
- const drawStart=source.indexOf('async function eligibleParticipantsAtDraw(');
- const drawEnd=source.indexOf('\n}',drawStart)+2;
+ const drawStart=source.indexOf('function requiredChannelApi(');
+ const eligibleStart=source.indexOf('async function eligibleParticipantsAtDraw(');
+ const drawEnd=source.indexOf('\n}',eligibleStart)+2;
  assert.ok(memberStart>=0&&drawStart>=0&&source.slice(memberStart,memberEnd).includes('confirmedMemberIds'));
  let result={members:[{user_id:1}]};
  let calls=0;
  const reply=async()=>{calls++;if(result instanceof Error)throw result;return result;};
- const c=vm.createContext({confirmedMemberIds,bot:{api:{getChatMembers:reply}},maxApi:reply,[bindingName]:async()=>true,participantsFor:()=>['1','2'],console:{error:()=>{}}});
+ const c=vm.createContext({confirmedMemberIds,requiredChannelRuntime,bot:{api:{getChatMembers:reply}},maxApi:reply,[bindingName]:async()=>true,participantsFor:()=>['1','2'],console:{error:()=>{}}});
  vm.runInContext(source.slice(memberStart,memberEnd)+'\n'+source.slice(drawStart,drawEnd)+'\nglobalThis.testMember='+memberName+';globalThis.testDraw=eligibleParticipantsAtDraw;',c);
  assert.equal(await c.testMember(-100,'1'),true);
  result={members:[]};assert.equal(await c.testMember(-100,'1'),false);
@@ -65,3 +73,5 @@ for(const [file,memberName,bindingName] of [['index.js','isSubscribed','verifyGi
  assert.ok(calls>=8);
 }
 console.log('Bot and Mini App subscription adapters: valid/missing/malformed/partial/failed responses OK');
+
+runtimeDb.close();

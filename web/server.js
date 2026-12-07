@@ -18,6 +18,7 @@ import { validMaxId, confirmedChannelOwner } from '../channel-ownership.js';
 import { commitmentForActivation, computeDrawOutcome, DRAW_PROTOCOL_VERSION } from '../draw-proof.js';
 import { readBonusWeights } from '../weighted-draw.js';
 import { confirmedMemberIds } from '../required-max-channels.js';
+import { createRequiredChannelRuntime } from '../required-channel-runtime.js';
 import { createExtraChannelDrafts } from '../extra-channel-drafts.js';
 
 process.umask(0o077);
@@ -161,7 +162,7 @@ app.get('/api/health', async (req, res) => {
   try {
     const dbOk = db.prepare('SELECT 1 ok').get()?.ok === 1;
     const ok = dbOk && !!MAX_TOKEN;
-    res.status(ok ? 200 : 503).json({ ok, db: dbOk, max_api_configured: !!MAX_TOKEN, max_api_state:maxProbeStatus().state, uptime_sec: Math.floor(process.uptime()) });
+    res.status(ok ? 200 : 503).json({ ok, db: dbOk, max_api_configured: !!MAX_TOKEN, max_api_state:maxProbeStatus().state, multi_channel_publication_enabled:requiredChannelRuntime.publicationEnabled, uptime_sec: Math.floor(process.uptime()) });
   } catch (e) {
     res.status(503).json({ ok: false, db: false, max_api_configured: !!MAX_TOKEN });
   }
@@ -392,11 +393,12 @@ function giveawayExpired(g) {
   return Number.isFinite(end) && Date.now() >= end;
 }
 
-function addParticipantAtomic(giveawayId, userId) {
+function addParticipantAtomic(giveawayId, userId, verifiedChannels) {
   const tx = db.transaction(() => {
-    const current = db.prepare('SELECT id,status,end_date,end_time,timezone_offset,organizer_id FROM giveaways WHERE id=?').get(Number(giveawayId));
+    const current = db.prepare('SELECT * FROM giveaways WHERE id=?').get(Number(giveawayId));
     if (!current) return { ok: false, reason: 'not_found' };
     if (current.status !== 'active') return { ok: false, reason: 'closed' };
+    if(requiredChannelRuntime.fingerprint(current)!==verifiedChannels)return {ok:false,reason:'closed'};
     if (giveawayExpired(current)) return { ok: false, reason: 'expired' };
     if (String(current.organizer_id || '') === String(userId)) return { ok: false, reason: 'organizer' };
     const inserted = db.prepare('INSERT OR IGNORE INTO giveaway_participants(giveaway_id,user_id) VALUES(?,?)').run(Number(giveawayId), String(userId));
@@ -902,25 +904,13 @@ function participantsFor(giveawayId) {
   return db.prepare('SELECT user_id FROM giveaway_participants WHERE giveaway_id=? ORDER BY user_id').all(giveawayId).map(x => String(x.user_id));
 }
 
+function requiredChannelApi(g){
+  return {verifyBinding:async c=>!!await verifyChannelBinding(c.chat_id,g.organizer_id,c.link),isMember:(c,uid)=>verifyChannelMember(c.chat_id,uid),members:(c,batch)=>maxApi(`/chats/${c.chat_id}/members`,{query:{user_ids:batch.join(','),count:batch.length}})};
+}
 async function eligibleParticipantsAtDraw(giveaway) {
-  const participants = participantsFor(giveaway.id);
-  if (!participants.length) return { participants, eligible: [], ineligible: [] };
-  if (!giveaway.channel_chat_id || !(await verifyChannelBinding(giveaway.channel_chat_id, giveaway.organizer_id, giveaway.channel_url))) throw new Error('Перед жеребьёвкой не удалось подтвердить обязательный канал');
-  const subscribed = new Set();
-  const numericParticipants = participants.filter(x => /^\d+$/.test(x));
-  try {
-    for (let i = 0; i < numericParticipants.length; i += 100) {
-      const batch = numericParticipants.slice(i, i + 100);
-      const data = await maxApi(`/chats/${Number(giveaway.channel_chat_id)}/members`, { query: { user_ids: batch.join(','), count: batch.length } });
-      for (const memberId of confirmedMemberIds(data,batch)) subscribed.add(memberId);
-    }
-  } catch (e) {
-    console.error('Draw subscription verification:', e.message);
-    throw new Error('MAX временно не подтвердил подписки участников. Жеребьёвка отложена');
-  }
-  const eligible = participants.filter(id => subscribed.has(id));
-  const ineligible = participants.filter(id => !subscribed.has(id));
-  return { participants, eligible, ineligible };
+  const participants=participantsFor(giveaway.id);
+  try{return await requiredChannelRuntime.eligible(giveaway,participants,requiredChannelApi(giveaway));}
+  catch(e){console.error('Draw subscription verification:',e.message);throw Error('MAX временно не подтвердил подписки участников. Жеребьёвка отложена');}
 }
 
 async function drawGiveaway(giveawayId, mode = 'admin') {
@@ -934,6 +924,7 @@ async function drawGiveaway(giveawayId, mode = 'admin') {
   if (initial.status !== 'active') throw new Error('Розыгрыш не активен');
   if (!giveawayExpired(initial)) throw new Error('Время розыгрыша ещё не закончилось');
 
+  const verifiedChannels=requiredChannelRuntime.fingerprint(initial);
   const eligibility = await eligibleParticipantsAtDraw(initial);
   const drawUuid = crypto.randomUUID();
   const tx = db.transaction(() => {
@@ -945,6 +936,7 @@ async function drawGiveaway(giveawayId, mode = 'admin') {
     }
     if (g.status !== 'active') return { kind: 'invalid' };
 
+    if(requiredChannelRuntime.fingerprint(g)!==verifiedChannels||!giveawayExpired(g))return {kind:'stale'};
     const participants = participantsFor(id);
     if (participants.length !== eligibility.participants.length || participants.some((x, i) => x !== eligibility.participants[i])) return { kind: 'stale' };
     const claim = db.prepare("UPDATE giveaways SET status='finished' WHERE id=? AND status='active'").run(id);
@@ -1149,6 +1141,7 @@ app.get('/api/giveaways/:id', (req, res) => {
   g.bonus_rules=promotions.publicRules(g.id);
   if(participant)Object.assign(g,promotions.ticketInfo(g.id,s.userId)||{});
   if (['completed','finished'].includes(String(g.status))) g.results = publicGiveawayResults(g.id);
+  g.required_channels=requiredChannelRuntime.display(g.id);
   delete g._organizer_id;
   delete g._channel_chat_id;
   delete g._image_token;
@@ -1218,16 +1211,14 @@ app.post('/api/giveaways/:id/join', async (req, res) => {
   if (String(g.organizer_id || '') === userId) return res.status(409).json({ error: 'Организатор не может участвовать в собственном розыгрыше' });
   if (db.prepare('SELECT 1 FROM giveaway_participants WHERE giveaway_id=? AND user_id=?').get(giveawayId, userId)) return res.status(409).json({ error: 'Вы уже участвуете' });
   if (!publicReadyGiveaway(g)) return res.status(409).json({ error: 'Этот розыгрыш временно недоступен для участия' });
-  if (!g.channel_chat_id) return res.status(409).json({ error: 'Организатору нужно подтвердить обязательный канал. Участие временно недоступно' });
-  if (g.channel_chat_id) {
-    try {
-      if (!(await verifyChannelBinding(g.channel_chat_id, g.organizer_id, g.channel_url))) return res.status(409).json({ error: 'Обязательный канал больше не подтверждён. Участие временно недоступно' });
-      const subscribed = await verifyChannelMember(g.channel_chat_id, userId);
-      if (!subscribed) return res.status(403).json({ error: 'Сначала подпишитесь на обязательный канал, затем нажмите «Участвовать» ещё раз', subscription_required: true, channel_url: g.channel_url || '' });
-    } catch (e) { return res.status(503).json({ error: e.message }); }
-  }
+  let verifiedChannels;
+  try{
+    verifiedChannels=requiredChannelRuntime.fingerprint(g);
+    const missing=await requiredChannelRuntime.missing(g,userId,requiredChannelApi(g));
+    if(missing.length)return res.status(403).json({error:'Подпишитесь на все обязательные каналы и повторите проверку',subscription_required:true,channel_url:missing[0].link,missing_channels:missing.map(c=>({link:c.link}))});
+  }catch(e){return res.status(e.status===409?409:503).json({error:'Не удалось подтвердить все обязательные подписки. Попробуйте позже'});}
   try {
-    const joined = addParticipantAtomic(giveawayId, userId);
+    const joined = addParticipantAtomic(giveawayId, userId,verifiedChannels);
     if (!joined.ok) {
       if (joined.reason === 'not_found') return res.status(404).json({ error: 'Розыгрыш не найден' });
       if (joined.reason === 'expired') return res.status(409).json({ error: 'Время участия в этом розыгрыше уже закончилось' });
@@ -1770,7 +1761,7 @@ app.get('/api/admin/giveaways', (req, res) => {
   const rows = db.prepare(`SELECT g.id,g.title,g.prize,g.description,g.winners_count,g.status,g.image_url,g.organizer_id,g.suspended_reason,g.end_date,g.end_time,g.timezone_offset,g.winner_mode,g.delivery_type,g.channel_url,g.created_at,u.first_name organizer_name,u.max_profile_url organizer_profile_url,(SELECT COUNT(*) FROM giveaway_participants p WHERE p.giveaway_id=g.id) participants FROM giveaways g LEFT JOIN users u ON u.max_user_id=g.organizer_id ${where} ORDER BY CASE WHEN g.status='pending' THEN 0 ELSE 1 END,g.created_at DESC,g.id DESC LIMIT ? OFFSET ?`).all(...params);
   const hasMore = rows.length > limit;
   const page = rows.slice(0, limit);
-  for (const row of page) row.ended = String(row.status) === 'active' && giveawayExpired(row);
+  for (const row of page){row.ended=String(row.status)==='active'&&giveawayExpired(row);Object.assign(row,requiredChannelRuntime.reviewDisplay(row.id));}
   res.setHeader('X-RandGoRus-Has-More', hasMore ? '1' : '0');
   res.setHeader('X-RandGoRus-Next-Offset', String(offset + page.length));
   res.setHeader('Cache-Control', 'no-store');
@@ -1787,24 +1778,25 @@ app.post('/api/admin/giveaways/:id/status', async (req, res) => {
   if(!isAdminSession(actor)&&!((requested==='active'&&g.status==='pending'&&moderators.has(actor.userId,'approve'))||(requested==='rejected'&&((g.status==='pending'&&moderators.has(actor.userId,'reject'))||(['active','suspended'].includes(g.status)&&moderators.has(actor.userId,'unpublish'))))))return res.status(403).json({error:'Недостаточно полномочий для этого статуса'});
   if (status === 'active') {
     if (!['pending','rejected'].includes(String(g.status))) return res.status(409).json({ error: 'Этот розыгрыш нельзя активировать из текущего статуса' });
-    if(extraChannelDrafts.hasSelection(g.id))return res.status(409).json({error:'Дополнительные каналы сохранены в черновике. Многоканальная публикация пока недоступна.'});
+    let channelPlan;try{channelPlan=requiredChannelRuntime.prepareApproval(g);}catch(e){return res.status(e.status||409).json({error:e.message});}
     if (!publicReadyGiveaway(g)) return res.status(409).json({ error: 'Розыгрыш заполнен не полностью. Проверьте название, приз, условия, дату, время, канал, способ получения и настройки победителей' });
     const endMs = parseLocalEnd(g.end_date, g.end_time, MSK_OFFSET_MINUTES);
     if (!Number.isFinite(endMs) || endMs <= Date.now() + 60 * 1000) return res.status(409).json({ error: 'Перед публикацией укажите будущую дату и время окончания' });
-    if (!g.channel_chat_id || !(await verifyChannelBinding(g.channel_chat_id, g.organizer_id, g.channel_url))) return res.status(409).json({ error: 'Обязательный канал не подтверждён: проверьте канал, владельца и права бота' });
+    for(const c of channelPlan.channels)if(!await requiredChannelApi(g).verifyBinding(c))return res.status(409).json({error:'Один из обязательных каналов не подтверждён: проверьте владельца и права бота'});
     if(!isAdminSession(actor)&&!moderators.has(actor.userId,'approve'))return res.status(403).json({error:'Право отозвано'});
     const participantCount = Number(db.prepare('SELECT COUNT(*) count FROM giveaway_participants WHERE giveaway_id=?').get(id)?.count || 0);
     const proof = commitmentForActivation({ secret: g.draw_seed_secret, commitment: g.draw_seed_commitment, protocolVersion: g.draw_protocol_version, participantCount });
     const committedAt = proof.created ? new Date().toISOString() : (g.draw_seed_committed_at || null);
     const activateTx = db.transaction(() => {
       if(!isAdminSession(actor)&&(!moderators.has(actor.userId,'approve')||db.prepare('SELECT status FROM giveaways WHERE id=?').get(id)?.status!=='pending'))return {changes:0};
+      requiredChannelRuntime.sealApproval(g,channelPlan);
       if (String(g.status) === 'rejected' && proof.created) {
         db.prepare("UPDATE giveaways SET status='pending' WHERE id=? AND status='rejected'").run(id);
       }
       return db.prepare("UPDATE giveaways SET status='active',manual_draw_notified_at=NULL,suspended_reason='',suspended_at=NULL,draw_seed_secret=?,draw_seed_commitment=?,draw_seed_committed_at=?,draw_protocol_version=? WHERE id=? AND status IN ('pending','rejected')").run(proof.secret, proof.commitment, committedAt, proof.protocolVersion, id);
     });
     let activated;
-    try { activated=activateTx.immediate(); } catch(e) { if(String(e.message).includes('RG_BLOCKED'))return res.status(409).json({error:'Организатор или канал ограничен администратором'});if(String(e.message).includes('RG_EXTRA_CHANNELS_DRAFT_ONLY'))return res.status(409).json({error:'У заявки сохранены дополнительные каналы в черновике. Многоканальная публикация пока недоступна.'});if(String(e.message).includes('bonus_publish_invalid'))return res.status(409).json({error:'Срок акции уже начался или протокол бонусов не подготовлен'});throw e; }
+    try { activated=activateTx.immediate(); } catch(e) { if(e.status)return res.status(e.status).json({error:e.message}); if(String(e.message).includes('RG_BLOCKED'))return res.status(409).json({error:'Организатор или канал ограничен администратором'});if(String(e.message).includes('RG_EXTRA_CHANNELS_DRAFT_ONLY'))return res.status(409).json({error:'У заявки сохранены дополнительные каналы в черновике. Многоканальная публикация пока недоступна.'});if(String(e.message).includes('bonus_publish_invalid'))return res.status(409).json({error:'Срок акции уже начался или протокол бонусов не подготовлен'});throw e; }
     if (!activated.changes) return res.status(409).json({ error: 'Статус розыгрыша уже изменился. Обновите список и повторите' });
     recordGiveawayEvent(id, g.status === 'rejected' ? 'republished' : 'approved', actor.userId, { from: g.status, to: 'active', source: 'web_admin', draw_protocol_version: proof.protocolVersion, draw_commitment: proof.commitment || null, committed_at: committedAt });
     if (g.organizer_id) enqueueNotification(`giveaway:${id}:approved:${Date.now()}`, g.organizer_id, `✅ Ваш розыгрыш «${String(g.title || '').replace(/[<>]/g, '')}» одобрен и опубликован.`, 'plain');
@@ -2488,9 +2480,10 @@ app.post('/api/organizer/analytics',(req,res)=>{
 });
 
 const extraChannelDrafts=createExtraChannelDrafts(db);
+const requiredChannelRuntime=createRequiredChannelRuntime(db,{publicationEnabled:process.env.RG_MULTI_CHANNEL_PUBLICATION==='1'});
 const extraChannelPrice=()=>finance.tariffs().find(t=>t.title==='Дополнительный канал MAX'&&t.kind==='organizer'&&!t.archived_at)?.price_kopecks??null;
 app.get('/api/admin/extra-channel-drafts',(req,res)=>{
- if(!requireAdmin(req,res))return;res.setHeader('Cache-Control','no-store');res.json({rows:extraChannelDrafts.list(),permits:extraChannelDrafts.permits(),activation_enabled:false,price_kopecks:extraChannelPrice()});
+ if(!requireAdmin(req,res))return;res.setHeader('Cache-Control','no-store');res.json({rows:extraChannelDrafts.list(),permits:extraChannelDrafts.permits(),activation_enabled:requiredChannelRuntime.publicationEnabled,price_kopecks:extraChannelPrice()});
 });
 app.post('/api/admin/extra-channel-create-permit',(req,res)=>{
  const a=requireAdmin(req,res);if(!a)return;if(req.body?.confirmed!==true)return res.status(400).json({error:'Подтвердите действие'});
