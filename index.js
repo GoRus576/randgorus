@@ -9,7 +9,8 @@ import { lookup } from 'dns/promises';
 import { initializeDatabase } from './db-schema.js';
 import { createMaintenance } from './maintenance.js';
 import { createPromotions } from './promotions.js';
-import { createNotificationQueue } from './notification-queue.js';
+import { createNotificationQueue, deliverWithDeadline } from './notification-queue.js';
+import { queueDrawNotifications, queueManualDrawReminder } from './giveaway-notifications.js';
 import { validMaxId, confirmedChannelOwner, inspectOwnedChannel } from './channel-ownership.js';
 import { commitmentForActivation, computeDrawOutcome, DRAW_PROTOCOL_VERSION } from './draw-proof.js';
 import { readBonusWeights } from './weighted-draw.js';
@@ -549,7 +550,16 @@ async function processNotificationOutbox(limit=20){
  try{
   for(let n=0;n<Math.min(20,Math.max(1,Number(limit)||1));n++){
    const row=notificationQueue.claim();if(!row)break;
-   try{await bot.api.sendMessageToUser(Number(row.user_id),String(row.message),row.format==='html'?{format:'html'}:undefined);}
+   try{
+    const options=row.format==='html'?{format:'html'}:{};
+    const m=/^giveaway:(\d+):(moderation:new|manual-draw-reminder)$/.exec(row.event_key);
+    if(m){
+     const g=db.prepare('SELECT status,organizer_id,winner_mode FROM giveaways WHERE id=?').get(Number(m[1]));
+     if(g&&m[2]==='moderation:new'&&g.status==='pending'&&String(row.user_id)===String(ADMIN_ID))options.attachments=[Keyboard.inlineKeyboard([[Keyboard.button.callback('✅ ОДОБРИТЬ','approve_'+m[1]),Keyboard.button.callback('❌ ОТКЛОНИТЬ','reject_'+m[1])]])];
+     if(g&&m[2]==='manual-draw-reminder'&&g.status==='active'&&g.winner_mode==='manual'&&String(g.organizer_id)===String(row.user_id))options.attachments=[Keyboard.inlineKeyboard([[Keyboard.button.callback('🏆 ВЫБРАТЬ ПОБЕДИТЕЛЕЙ','select_winners_'+m[1])]])];
+    }
+    await deliverWithDeadline(()=>bot.api.sendMessageToUser(Number(row.user_id),String(row.message),options));
+   }
    catch(e){notificationQueue.settle(row,false,e);continue;}
    notificationQueue.settle(row,true);
    if(n<limit-1)await new Promise(r=>setTimeout(r,1000));
@@ -852,6 +862,7 @@ async function pauseGiveawaysForChannel(chatId, reason) {
   const id = Number(chatId);
   if (!Number.isFinite(id)) return 0;
   const textReason = String(reason || 'обязательный канал больше не подтверждён').slice(0, 500);
+  const count=db.transaction(()=>{
   const rows = db.prepare("UPDATE giveaways SET status='suspended',suspended_reason=?,suspended_at=datetime('now') WHERE status='active' AND (channel_chat_id=? OR EXISTS(SELECT 1 FROM rg_extra_channel_publications p,json_each(p.selected_json) j WHERE p.giveaway_id=giveaways.id AND json_extract(j.value,'$.chat_id')=?)) RETURNING id,title,organizer_id").all(textReason,id,id);
   if (!rows.length) return 0;
   for (const g of rows) {
@@ -860,8 +871,11 @@ async function pauseGiveawaysForChannel(chatId, reason) {
     if (!/^\d+$/.test(uid)) continue;
     enqueueNotification(`giveaway:${g.id}:suspended:event:${eventId}`, uid, `⚠️ <b>РОЗЫГРЫШ ВРЕМЕННО ПРИОСТАНОВЛЕН</b>\n\n🎁 ${escapeHtml(g.title || 'Розыгрыш')}\nПричина: ${escapeHtml(textReason)}.\n\nУчастники и условия сохранены. Восстановите обязательный канал — RandGoRus автоматически вернёт розыгрыш в работу.`);
   }
-  processNotificationOutbox().catch(e => console.error('Pause outbox:', e.message));
   return rows.length;
+  }).immediate();
+  if(!count)return 0;
+  processNotificationOutbox().catch(e => console.error('Pause outbox:', e.message));
+  return count;
 }
 
 let channelAuditCursor = 0;
@@ -870,10 +884,12 @@ async function auditActiveGiveawayChannels() {
   if (missing.length) {
     const suspendMissing = db.prepare("UPDATE giveaways SET status='suspended',suspended_reason='обязательный канал не подтверждён',suspended_at=datetime('now') WHERE id=? AND status='active' AND channel_chat_id IS NULL");
     for (const g of missing) {
-      if (!suspendMissing.run(g.id).changes) continue;
+      db.transaction(()=>{
+      if (!suspendMissing.run(g.id).changes) return;
       const eventId = recordGiveawayEvent(g.id, 'suspended', 'system', { reason: 'обязательный канал не подтверждён', channel_chat_id: null });
       const uid = String(g.organizer_id || '');
       if (/^\d+$/.test(uid)) enqueueNotification(`giveaway:${g.id}:suspended:event:${eventId}`, uid, `⚠️ РОЗЫГРЫШ ВРЕМЕННО ПРИОСТАНОВЛЕН\n\n🎁 ${String(g.title || 'Розыгрыш')}\nПричина: обязательный канал не подтверждён.\n\nИстория участия сохранена. Подключите обязательный канал для восстановления розыгрыша.`, 'plain');
+      }).immediate();
     }
   }
 
@@ -916,11 +932,13 @@ async function auditActiveGiveawayChannels() {
           if(!await verifyGiveawayChannel({...g,channel_chat_id:c.chat_id,channel_url:c.link},true)){allOk=false;await pauseGiveawaysForChannel(c.chat_id,'дополнительный обязательный канал не подтверждён');}
         }
         if(!allOk||g.status!=='suspended')continue;
+        db.transaction(()=>{
         const resumed = db.prepare("UPDATE giveaways SET status='active',suspended_reason='',suspended_at=NULL WHERE id=? AND status='suspended'").run(g.id);
-        if (!resumed.changes) continue;
+        if (!resumed.changes) return;
         const eventId = recordGiveawayEvent(g.id, 'resumed', 'system', { channel_chat_id: chatId });
         const uid = String(g.organizer_id || '');
         if (/^\d+$/.test(uid)) enqueueNotification(`giveaway:${g.id}:resumed:event:${eventId}`, uid, `✅ РОЗЫГРЫШ ВОССТАНОВЛЕН\n\n🎁 ${String(g.title || 'Розыгрыш')}\nОбязательный канал снова подтверждён. Розыгрыш автоматически возвращён в работу.`, 'plain');
+        }).immediate();
       }
     } catch (e) {
       console.error('Channel audit transient error', chatId, e.message);
@@ -996,6 +1014,7 @@ async function selectGiveawayWinners(giveawayId, mode = 'auto') {
     }
     db.prepare('INSERT INTO giveaway_draws(giveaway_id,draw_uuid,mode,participants_count,participants_hash,eligible_participants_count,ineligible_participants_count,eligible_participants_hash,eligibility_verified,draw_seed_reveal,draw_commitment,draw_randomness_hash,draw_material_hash,algorithm,protocol_version,winners_json,bonus_weights_json,bonus_weights_hash,total_ticket_count,eligible_ticket_count) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id, drawUuid, String(mode), participants.length, participantsHash, eligible.length, ineligible.length, eligibleHash, 1, outcome.seedReveal, outcome.commitment, outcome.randomnessHash, outcome.materialHash, outcome.algorithm, outcome.protocolVersion, JSON.stringify(winners),outcome.weightsJson||'[]',outcome.weightsHash||'',outcome.totalTickets||0,outcome.eligibleTickets||0);
     recordGiveawayEvent(id, 'draw_completed', String(mode), { draw_uuid: drawUuid, participants: participants.length, eligible: eligible.length, ineligible: ineligible.length, winners: winners.length, protocol_version: outcome.protocolVersion, algorithm: outcome.algorithm, commitment: outcome.commitment || null });
+    queueDrawNotifications(db,enqueueNotification,g,drawUuid,winners,{total:participants.length,eligible:eligible.length,ineligible:ineligible.length});
     return { kind: 'drawn', giveaway: g, winners, participants, eligible, ineligible, drawUuid, protocolVersion: outcome.protocolVersion };
   });
 
@@ -1012,28 +1031,6 @@ async function selectGiveawayWinners(giveawayId, mode = 'auto') {
   const participants = result.participants;
   const eligible = result.eligible || [];
   const ineligible = result.ineligible || [];
-  for (const winnerId of winners) {
-    enqueueNotification(`draw:${result.drawUuid}:winner:${winnerId}`, winnerId, `🎉 <b>ПОЗДРАВЛЯЕМ! ВЫ ПОБЕДИЛИ!</b>
-
-🎁 <b>${escapeHtml(g.title || 'Розыгрыш')}</b>
-🎁 Приз: ${escapeHtml(g.prize || 'Не указан')}
-📦 Получение: ${escapeHtml(g.delivery_type || 'Уточняйте у организатора')}
-
-Результат сохранён в разделе «Мои победы».`);
-  }
-  if (g.organizer_id) {
-    const winnerRows = db.prepare(`SELECT user_id,COALESCE(NULLIF(winner_name,''),'Победитель') winner_name FROM giveaway_winners WHERE giveaway_id=? ORDER BY id`).all(g.id);
-    const lines = winnerRows.map((w, i) => `${i + 1}. ${w.winner_name} (${w.user_id})`).join(String.fromCharCode(10)) || 'Допущенных участников не было.';
-    enqueueNotification(`draw:${result.drawUuid}:organizer:${g.organizer_id}`, g.organizer_id, `🏁 <b>РОЗЫГРЫШ ЗАВЕРШЁН</b>
-
-🎁 ${escapeHtml(g.title || 'Розыгрыш')}
-👥 Всего участников: ${participants.length}
-✅ Допущено после проверки подписки: ${eligible.length}
-🚫 Не допущено: ${ineligible.length}
-🏆 Победителей: ${winners.length}
-
-${escapeHtml(lines)}`);
-  }
   await processNotificationOutbox().catch(e => console.error('Notification outbox immediate:', e.message));
   return { success: true, giveaway: g, winners, participantsCount: participants.length, eligibleParticipantsCount: eligible.length, ineligibleParticipantsCount: ineligible.length, drawUuid: result.drawUuid };
 }
@@ -1051,12 +1048,13 @@ async function approveGiveaway(id) {
   const proof = commitmentForActivation({ secret: g.draw_seed_secret, commitment: g.draw_seed_commitment, protocolVersion: g.draw_protocol_version, participantCount });
   const committedAt = proof.created ? new Date().toISOString() : (g.draw_seed_committed_at || null);
   let activated;
-  try{activated=db.transaction(()=>{requiredChannelRuntime.sealApproval(g,channelPlan);return db.prepare("UPDATE giveaways SET status='active',manual_draw_notified_at=NULL,suspended_reason='',suspended_at=NULL,rejection_reason='',draw_seed_secret=?,draw_seed_commitment=?,draw_seed_committed_at=?,draw_protocol_version=? WHERE id=? AND status='pending'").run(proof.secret, proof.commitment, committedAt, proof.protocolVersion, g.id);}).immediate();}catch(e){if(e.status)return {ok:false,message:e.message};throw e;}
+  try{activated=db.transaction(()=>{requiredChannelRuntime.sealApproval(g,channelPlan);const changed=db.prepare("UPDATE giveaways SET status='active',manual_draw_notified_at=NULL,suspended_reason='',suspended_at=NULL,rejection_reason='',draw_seed_secret=?,draw_seed_commitment=?,draw_seed_committed_at=?,draw_protocol_version=? WHERE id=? AND status='pending'").run(proof.secret, proof.commitment, committedAt, proof.protocolVersion, g.id);if(changed.changes){
+  const eventId=recordGiveawayEvent(g.id, 'approved', ADMIN_ID, { from: 'pending', to: 'active', draw_protocol_version: proof.protocolVersion, draw_commitment: proof.commitment || null, committed_at: committedAt });
+  recordGiveawayMetric(g.id, 'approved', ADMIN_ID);
+  if (g.organizer_id) enqueueNotification(`giveaway:${g.id}:approved:event:${eventId}`, g.organizer_id, `✅ <b>ВАШ РОЗЫГРЫШ ОДОБРЕН!</b>\n\n«${escapeHtml(g.title || '')}» опубликован в каталоге.`);
+  }return changed;}).immediate();}catch(e){if(e.status)return {ok:false,message:e.message};throw e;}
 
   if (!activated.changes) return { ok: false, message: 'Статус розыгрыша уже изменился. Обновите список.' };
-  recordGiveawayEvent(g.id, 'approved', ADMIN_ID, { from: 'pending', to: 'active', draw_protocol_version: proof.protocolVersion, draw_commitment: proof.commitment || null, committed_at: committedAt });
-  recordGiveawayMetric(g.id, 'approved', ADMIN_ID);
-  if (g.organizer_id) enqueueNotification(`giveaway:${g.id}:approved:${Date.now()}`, g.organizer_id, `✅ <b>ВАШ РОЗЫГРЫШ ОДОБРЕН!</b>\n\n«${escapeHtml(g.title || '')}» опубликован в каталоге.`);
   let publishText = '';
   try {
     const pub = await publishGiveawayToMainChannel(g.id);
@@ -1074,17 +1072,20 @@ async function rejectGiveaway(id, reason = '') {
   if (!g) return { ok: false, message: 'Розыгрыш не найден.' };
   if (!['pending','active','suspended'].includes(String(g.status))) return { ok: false, message: 'Этот розыгрыш уже обработан.' };
   const cleanReason = String(reason || 'Причина не указана').trim().slice(0, 500);
-  const rejected = db.prepare("UPDATE giveaways SET status='rejected',suspended_reason='',suspended_at=NULL,rejection_reason=? WHERE id=? AND status=?").run(cleanReason, g.id, g.status);
-  if (!rejected.changes) return { ok: false, message: 'Статус розыгрыша уже изменился. Обновите список.' };
-  recordGiveawayEvent(g.id, g.status === 'pending' ? 'rejected' : 'removed_from_publication', ADMIN_ID, { from: g.status, to: 'rejected', reason: cleanReason });
+  const rejected=db.transaction(()=>{
+  const changed = db.prepare("UPDATE giveaways SET status='rejected',suspended_reason='',suspended_at=NULL,rejection_reason=? WHERE id=? AND status=?").run(cleanReason, g.id, g.status);
+  if (!changed.changes)return changed;
+  const eventId=recordGiveawayEvent(g.id, g.status === 'pending' ? 'rejected' : 'removed_from_publication', ADMIN_ID, { from: g.status, to: 'rejected', reason: cleanReason });
   recordGiveawayMetric(g.id, 'rejected', ADMIN_ID);
   if (g.organizer_id) {
     const text = g.status === 'active' || g.status === 'suspended'
       ? `⚠️ <b>РОЗЫГРЫШ СНЯТ С ПУБЛИКАЦИИ</b>\n\n«${escapeHtml(g.title || '')}» снят модератором.\n\nПричина: ${escapeHtml(cleanReason)}\n\nИстория участия сохранена.`
       : `❌ <b>РОЗЫГРЫШ НЕ ПРОШЁЛ МОДЕРАЦИЮ</b>\n\n«${escapeHtml(g.title || '')}» отклонён.\n\nПричина: ${escapeHtml(cleanReason)}`;
-    enqueueNotification(`giveaway:${g.id}:rejected:${Date.now()}`, g.organizer_id, text);
-    processNotificationOutbox().catch(e=>console.error('Reject notify outbox:',e.message));
+    enqueueNotification(`giveaway:${g.id}:rejected:event:${eventId}`, g.organizer_id, text);
   }
+  return changed;}).immediate();
+  if(!rejected.changes)return {ok:false,message:'Статус розыгрыша уже изменился. Обновите список.'};
+  processNotificationOutbox().catch(e=>console.error('Reject notify outbox:',e.message));
   return { ok: true, message: (g.status === 'active' || g.status === 'suspended' ? '⚠️ Розыгрыш снят с публикации.' : '❌ Розыгрыш отклонён.') + '\nПричина: ' + cleanReason };
 }
 
@@ -1388,6 +1389,7 @@ bot.action('sync_submit', async ctx => {
   }
   let createdGiveawayId = 0, storedPrizeImage = null;
   try {
+    db.transaction(()=>{
     const r = db.prepare(`INSERT INTO giveaways(title,description,prize,start_date,end_date,end_time,winners_count,status,delivery_type,image_url,image_token,channel_url,channel_chat_id,organizer_id,winner_mode,timezone_offset,create_request_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       s.title, s.description, s.prize, new Date().toISOString().slice(0,10), s.end_date, s.end_time, s.winners_count, 'pending', s.delivery_type, '', '', s.channel_url, s.channel_chat_id, String(userId), s.winner_mode || 'auto', 180, createRequestKey
     );
@@ -1396,14 +1398,11 @@ bot.action('sync_submit', async ctx => {
     storedPrizeImage = saveBotPrizeImage(id, photoBuffer);
     db.prepare("UPDATE giveaways SET image_url=?,image_path=?,image_mime=?,image_token=?,image_ai_version=?,image_ai_processed_at=datetime('now') WHERE id=?").run(storedPrizeImage.publicUrl, storedPrizeImage.filename, storedPrizeImage.mime, '', 'manual-crop-v1', id);
     recordGiveawayEvent(id, 'created', String(userId), { source: 'max_bot', status: 'pending', image_version: 'manual-crop-v1' });
+    enqueueNotification(`giveaway:${id}:moderation:new`,ADMIN_ID,`🔔 НОВЫЙ РОЗЫГРЫШ НА МОДЕРАЦИЮ\n\nID: ${id}\n🎁 ${String(s.title||'')}\n🏆 ${String(s.prize||'')}\n📅 ${s.end_date} ${s.end_time} (МСК)`,'plain');
+    }).immediate();
     createStates.delete(userId);
-    try {
-      await bot.api.sendMessageToUser(Number(ADMIN_ID), `🔔 <b>НОВЫЙ РОЗЫГРЫШ НА МОДЕРАЦИЮ</b>\n\nID: ${id}\n🎁 ${escapeHtml(s.title)}\n🏆 ${escapeHtml(s.prize)}\n📅 ${escapeHtml(s.end_date)} ${escapeHtml(s.end_time)} (МСК)`, { format: 'html', attachments: [Keyboard.inlineKeyboard([[Keyboard.button.callback('✅ ОДОБРИТЬ', `approve_${id}`), Keyboard.button.callback('❌ ОТКЛОНИТЬ', `reject_${id}`)]])] });
-    } catch (e) {
-      console.error('Admin notify:', e.message);
-      enqueueNotification(`giveaway:${id}:moderation:new:bot-fallback`, ADMIN_ID, `🔔 НОВЫЙ РОЗЫГРЫШ НА МОДЕРАЦИЮ\n\nID: ${id}\n🎁 ${String(s.title||'')}\n🏆 ${String(s.prize||'')}\nОткройте админ-панель RandGoRus для проверки.`, 'plain');
-    }
-    await ctx.reply('✅ <b>Розыгрыш отправлен на модерацию!</b>\n\nПосле одобрения он появится в общем каталоге.', { format: 'html', attachments: [mainKeyboardFor(userId)] });
+    processNotificationOutbox().catch(e=>console.error('Moderation notify:',e.message));
+    await ctx.reply('✅ <b>Розыгрыш отправлен на модерацию!</b>\n\nПосле одобрения он появится в общем каталоге.', { format: 'html', attachments: [mainKeyboardFor(userId)] }).catch(e=>console.error('Create acknowledgement:',e.message));
   } catch (e) {
     if (!createdGiveawayId) {
       const existing = db.prepare('SELECT id,status FROM giveaways WHERE organizer_id=? AND create_request_key=? LIMIT 1').get(String(userId), createRequestKey);
@@ -1419,9 +1418,7 @@ bot.action('sync_submit', async ctx => {
         if (safe && safe === String(storedPrizeImage.filename)) fs.unlinkSync(path.join(PRIZE_IMAGE_DIR, safe));
       } catch {}
     }
-    if (createdGiveawayId) {
-      try { db.prepare("DELETE FROM giveaways WHERE id=? AND status='pending' AND organizer_id=? AND create_request_key=?").run(createdGiveawayId, String(userId), createRequestKey); } catch {}
-    }
+    // The creation transaction rolls back the row and its notification together.
     if(String(e.message).includes('RG_BLOCKED'))return ctx.reply('Организатор или канал ограничен администратором.');
     if(String(e.message).includes('RG_MAINTENANCE_CREATE'))return ctx.reply('Создание розыгрышей временно недоступно. Ваш черновик сохранён.');
     console.error('sync_submit:', e);
@@ -2146,17 +2143,7 @@ async function notifyExpiredManualGiveaways(){
     ORDER BY id LIMIT 100`).all();
   for(const g of rows){
     if(!giveawayExpired(g))continue;
-    const claimed=db.prepare("UPDATE giveaways SET manual_draw_notified_at=datetime('now') WHERE id=? AND status='active' AND winner_mode='manual' AND manual_draw_notified_at IS NULL").run(g.id);
-    if(!claimed.changes)continue;
-    const uid=String(g.organizer_id||'');
-    if(!/^\d+$/.test(uid))continue;
-    try{
-      await bot.api.sendMessageToUser(Number(uid),`⏰ <b>РОЗЫГРЫШ ЗАВЕРШЁН ПО ВРЕМЕНИ</b>\n\n🎁 ${escapeHtml(g.title||'Розыгрыш')}\n\nВы выбрали ручное определение победителей. Теперь проведите жеребьёвку — после этого результаты будут опубликованы.`,{format:'html',attachments:[Keyboard.inlineKeyboard([[Keyboard.button.callback('🏆 ВЫБРАТЬ ПОБЕДИТЕЛЕЙ',`select_winners_${g.id}`)]])]});
-    }catch(e){
-      console.error('Manual draw reminder:',e.message);
-      enqueueNotification(`giveaway:${g.id}:manual-draw-reminder`, uid, `⏰ РОЗЫГРЫШ ЗАВЕРШЁН ПО ВРЕМЕНИ\n\n🎁 ${String(g.title||'Розыгрыш')}\nВы выбрали ручное определение победителей. Откройте «Мои розыгрыши» и проведите жеребьёвку.`, 'plain');
-      processNotificationOutbox().catch(err=>console.error('Manual draw reminder fallback:',err.message));
-    }
+    queueManualDrawReminder(db,enqueueNotification,g.id);
   }
 }
 

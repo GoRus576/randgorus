@@ -11,6 +11,7 @@ import { createAds } from '../advertising.js';
 import { createGiveawayPromotion } from '../giveaway-promotion.js';
 import { createPromotions } from '../promotions.js';
 import { createNotificationQueue } from '../notification-queue.js';
+import { queueDrawNotifications } from '../giveaway-notifications.js';
 import { createFinance } from '../finance.js';
 import { createOrganizerAccess } from '../organizer-access.js';
 import { createMaintenance } from '../maintenance.js';
@@ -958,6 +959,7 @@ async function drawGiveaway(giveawayId, mode = 'admin') {
     }
     db.prepare('INSERT INTO giveaway_draws(giveaway_id,draw_uuid,mode,participants_count,participants_hash,eligible_participants_count,ineligible_participants_count,eligible_participants_hash,eligibility_verified,draw_seed_reveal,draw_commitment,draw_randomness_hash,draw_material_hash,algorithm,protocol_version,winners_json,bonus_weights_json,bonus_weights_hash,total_ticket_count,eligible_ticket_count) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id, drawUuid, String(mode), participants.length, participantsHash, eligible.length, ineligible.length, eligibleHash, 1, outcome.seedReveal, outcome.commitment, outcome.randomnessHash, outcome.materialHash, outcome.algorithm, outcome.protocolVersion, JSON.stringify(winners),outcome.weightsJson||'[]',outcome.weightsHash||'',outcome.totalTickets||0,outcome.eligibleTickets||0);
     recordGiveawayEvent(id, 'draw_completed', String(mode), { draw_uuid: drawUuid, participants: participants.length, eligible: eligible.length, ineligible: ineligible.length, winners: winners.length, protocol_version: outcome.protocolVersion, algorithm: outcome.algorithm, commitment: outcome.commitment || null });
+    queueDrawNotifications(db,enqueueNotification,g,drawUuid,winners,{total:participants.length,eligible:eligible.length,ineligible:ineligible.length});
     return { kind: 'drawn', giveaway: g, winners, participants, eligible, ineligible, drawUuid, protocolVersion: outcome.protocolVersion };
   });
 
@@ -974,28 +976,6 @@ async function drawGiveaway(giveawayId, mode = 'admin') {
   const participants = result.participants;
   const eligible = result.eligible || [];
   const ineligible = result.ineligible || [];
-  for (const userId of winners) {
-    enqueueNotification(`draw:${result.drawUuid}:winner:${userId}`, userId, `🎉 <b>ПОЗДРАВЛЯЕМ! ВЫ ПОБЕДИЛИ!</b>
-
-🎁 <b>${String(g.title || 'Розыгрыш').replace(/[&<>"']/g, '')}</b>
-🎁 Приз: ${String(g.prize || 'Не указан').replace(/[&<>"']/g, '')}
-📦 Получение: ${String(g.delivery_type || 'Уточняйте у организатора').replace(/[&<>"']/g, '')}
-
-Результат уже доступен в разделе «Мои победы».`);
-  }
-  if (g.organizer_id) {
-    const winnerRows = db.prepare(`SELECT user_id,COALESCE(NULLIF(winner_name,''),'Победитель') winner_name FROM giveaway_winners WHERE giveaway_id=? ORDER BY id`).all(g.id);
-    const names = winnerRows.map((w, i) => `${i + 1}. ${String(w.winner_name).replace(/[&<>"']/g, '')} (${w.user_id})`).join(String.fromCharCode(10)) || 'Допущенных участников не было.';
-    enqueueNotification(`draw:${result.drawUuid}:organizer:${g.organizer_id}`, g.organizer_id, `🏁 <b>РОЗЫГРЫШ ЗАВЕРШЁН</b>
-
-🎁 ${String(g.title || 'Розыгрыш').replace(/[&<>"']/g, '')}
-👥 Всего участников: ${participants.length}
-✅ Допущено после проверки подписки: ${eligible.length}
-🚫 Не допущено: ${ineligible.length}
-🏆 Победителей: ${winners.length}
-
-${names}`);
-  }
   return { success: true, giveaway: g, winners, participantsCount: participants.length, eligibleParticipantsCount: eligible.length, ineligibleParticipantsCount: ineligible.length, drawUuid: result.drawUuid };
 }
 
@@ -1309,6 +1289,9 @@ app.post('/api/giveaways', async (req, res) => {
     storedImage = savePrizeImage(giveawayId, decodedImage);
     db.prepare("UPDATE giveaways SET image_url=?,image_path=?,image_mime=?,image_ai_version=?,image_ai_processed_at=datetime('now') WHERE id=?").run(storedImage.publicUrl, storedImage.filename, storedImage.mime, 'manual-crop-v1', giveawayId);
     extraChannelDrafts.attachCreate(giveawayId,s.userId,extraIds);
+  recordGiveawayEvent(giveawayId, 'created', s.userId, { source: 'mini_app', status: 'pending', image_version: 'manual-crop-v1' });
+  enqueueNotification(`giveaway:${giveawayId}:moderation:new`, ADMIN_ID, `🔔 НОВЫЙ РОЗЫГРЫШ НА МОДЕРАЦИЮ\n\nID: ${giveawayId}\n🎁 ${title}\n🏆 ${prize}\n📅 ${endDate} ${endTime}`, 'plain');
+
     }).immediate();
   } catch (e) {
     if (!giveawayId) {
@@ -1323,8 +1306,6 @@ app.post('/api/giveaways', async (req, res) => {
     console.error('Create giveaway image storage:', e);
     return res.status(500).json({ error: 'Не удалось сохранить фотографию розыгрыша' });
   }
-  recordGiveawayEvent(giveawayId, 'created', s.userId, { source: 'mini_app', status: 'pending', image_version: 'manual-crop-v1' });
-  enqueueNotification(`giveaway:${giveawayId}:moderation:new`, ADMIN_ID, `🔔 НОВЫЙ РОЗЫГРЫШ НА МОДЕРАЦИЮ\n\nID: ${giveawayId}\n🎁 ${title}\n🏆 ${prize}\n📅 ${endDate} ${endTime}`, 'plain');
   res.json({ success: true, id: giveawayId, status: 'pending' });
 });
 
@@ -1790,14 +1771,17 @@ app.post('/api/admin/giveaways/:id/status', async (req, res) => {
       if (String(g.status) === 'rejected' && proof.created) {
         db.prepare("UPDATE giveaways SET status='pending' WHERE id=? AND status='rejected'").run(id);
       }
-      return db.prepare("UPDATE giveaways SET status='active',manual_draw_notified_at=NULL,suspended_reason='',suspended_at=NULL,draw_seed_secret=?,draw_seed_commitment=?,draw_seed_committed_at=?,draw_protocol_version=? WHERE id=? AND status IN ('pending','rejected')").run(proof.secret, proof.commitment, committedAt, proof.protocolVersion, id);
+      const changed=db.prepare("UPDATE giveaways SET status='active',manual_draw_notified_at=NULL,suspended_reason='',suspended_at=NULL,draw_seed_secret=?,draw_seed_commitment=?,draw_seed_committed_at=?,draw_protocol_version=? WHERE id=? AND status IN ('pending','rejected')").run(proof.secret, proof.commitment, committedAt, proof.protocolVersion, id);
+      if(changed.changes){
+    const eventId=recordGiveawayEvent(id, g.status === 'rejected' ? 'republished' : 'approved', actor.userId, { from: g.status, to: 'active', source: 'web_admin', draw_protocol_version: proof.protocolVersion, draw_commitment: proof.commitment || null, committed_at: committedAt });
+    if (g.organizer_id) enqueueNotification(`giveaway:${id}:approved:event:${eventId}`, g.organizer_id, `✅ Ваш розыгрыш «${String(g.title || '').replace(/[<>]/g, '')}» одобрен и опубликован.`, 'plain');
+    recordGiveawayMetric(id, 'approved', actor.userId);
+      }
+      return changed;
     });
     let activated;
     try { activated=activateTx.immediate(); } catch(e) { if(e.status)return res.status(e.status).json({error:e.message}); if(String(e.message).includes('RG_BLOCKED'))return res.status(409).json({error:'Организатор или канал ограничен администратором'});if(String(e.message).includes('RG_EXTRA_CHANNELS_DRAFT_ONLY'))return res.status(409).json({error:'У заявки сохранены дополнительные каналы в черновике. Многоканальная публикация пока недоступна.'});if(String(e.message).includes('bonus_publish_invalid'))return res.status(409).json({error:'Срок акции уже начался или протокол бонусов не подготовлен'});throw e; }
     if (!activated.changes) return res.status(409).json({ error: 'Статус розыгрыша уже изменился. Обновите список и повторите' });
-    recordGiveawayEvent(id, g.status === 'rejected' ? 'republished' : 'approved', actor.userId, { from: g.status, to: 'active', source: 'web_admin', draw_protocol_version: proof.protocolVersion, draw_commitment: proof.commitment || null, committed_at: committedAt });
-    if (g.organizer_id) enqueueNotification(`giveaway:${id}:approved:${Date.now()}`, g.organizer_id, `✅ Ваш розыгрыш «${String(g.title || '').replace(/[<>]/g, '')}» одобрен и опубликован.`, 'plain');
-    recordGiveawayMetric(id, 'approved', actor.userId);
     let main_channel_publish = null;
     try { main_channel_publish = await publishGiveawayToMainChannelWeb(id); } catch (e) { main_channel_publish = { ok: false, message: 'Ошибка автопубликации в канал' }; console.error('web main channel publish:', e); }
     return res.json({ success: true, status: 'active', main_channel_publish });
@@ -1819,11 +1803,14 @@ app.post('/api/admin/giveaways/:id/status', async (req, res) => {
   if (String(g.status) === 'rejected') return res.status(409).json({ error: 'Розыгрыш уже отклонён' });
   if (!['pending','active','suspended'].includes(String(g.status))) return res.status(409).json({ error: 'Этот розыгрыш нельзя отклонить из текущего статуса' });
   const reason = cleanForMessage(req.body?.reason || req.body?.rejection_reason || 'Причина не указана', 500);
-  const rejected = db.prepare("UPDATE giveaways SET status='rejected',suspended_reason='',suspended_at=NULL,rejection_reason=? WHERE id=? AND status=?").run(reason, id, g.status);
-  if (!rejected.changes) return res.status(409).json({ error: 'Статус розыгрыша уже изменился. Обновите список и повторите' });
-  recordGiveawayEvent(id, g.status === 'pending' ? 'rejected' : 'removed_from_publication', actor.userId, { from: g.status, to: 'rejected', source: 'web_admin', reason });
+  const rejected=db.transaction(()=>{
+  const changed = db.prepare("UPDATE giveaways SET status='rejected',suspended_reason='',suspended_at=NULL,rejection_reason=? WHERE id=? AND status=?").run(reason, id, g.status);
+  if(!changed.changes)return changed;
+  const eventId=recordGiveawayEvent(id, g.status === 'pending' ? 'rejected' : 'removed_from_publication', actor.userId, { from: g.status, to: 'rejected', source: 'web_admin', reason });
   recordGiveawayMetric(id, 'rejected', actor.userId);
-  if (g.organizer_id) enqueueNotification(`giveaway:${id}:rejected:${Date.now()}`, g.organizer_id, g.status === 'active' || g.status === 'suspended' ? `⚠️ Ваш розыгрыш «${String(g.title || '').replace(/[<>]/g, '')}» снят с публикации модератором. Причина: ${reason}. История участия сохранена.` : `❌ Ваш розыгрыш «${String(g.title || '').replace(/[<>]/g, '')}» отклонён модератором. Причина: ${reason}.`, 'plain');
+  if (g.organizer_id) enqueueNotification(`giveaway:${id}:rejected:event:${eventId}`, g.organizer_id, g.status === 'active' || g.status === 'suspended' ? `⚠️ Ваш розыгрыш «${String(g.title || '').replace(/[<>]/g, '')}» снят с публикации модератором. Причина: ${reason}. История участия сохранена.` : `❌ Ваш розыгрыш «${String(g.title || '').replace(/[<>]/g, '')}» отклонён модератором. Причина: ${reason}.`, 'plain');
+  return changed;}).immediate();
+  if(!rejected.changes)return res.status(409).json({error:'Статус розыгрыша уже изменился. Обновите список и повторите'});
   res.json({ success: true, status: 'rejected' });
 });
 

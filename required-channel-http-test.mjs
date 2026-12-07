@@ -106,9 +106,19 @@ try{
  try{second.prepare("INSERT INTO giveaway_participants(giveaway_id,user_id) VALUES(?,'300')").run(gid);}finally{second.close();}
  await setMode('draw_bad');await call('/api/admin/giveaways/'+gid+'/status',503,owner,{status:'completed'});
  const still=await call('/api/giveaways/'+gid,200,owner);assert.equal(still.status,'active');
- await setMode('draw_missing');const draw=await call('/api/admin/giveaways/'+gid+'/status',200,owner,{status:'completed'});
+ await setMode('draw_missing');
+ const failing=new Database(path.join(work,'qa.db'));
+ try{failing.exec("CREATE TRIGGER qa_fail_draw_queue BEFORE INSERT ON notification_outbox WHEN NEW.event_key LIKE 'draw:%' BEGIN SELECT RAISE(ABORT,'QA outbox failure'); END;");}finally{failing.close();}
+ await call('/api/admin/giveaways/'+gid+'/status',500,owner,{status:'completed'});
+ const rolledBack=new Database(path.join(work,'qa.db'));
+ try{assert.equal(rolledBack.prepare('SELECT status FROM giveaways WHERE id=?').get(gid).status,'active');assert.equal(rolledBack.prepare('SELECT COUNT(*) n FROM giveaway_draws WHERE giveaway_id=?').get(gid).n,0);assert.equal(rolledBack.prepare('SELECT COUNT(*) n FROM giveaway_winners WHERE giveaway_id=?').get(gid).n,0);rolledBack.exec('DROP TRIGGER qa_fail_draw_queue');}finally{rolledBack.close();}
+ const draw=await call('/api/admin/giveaways/'+gid+'/status',200,owner,{status:'completed'});
  assert.deepEqual(draw.winners,['300']);assert.equal(draw.eligible_participants,1);assert.equal(draw.ineligible_participants,1);
  const result=await call('/api/giveaways/'+gid,200,owner);assert.equal(result.status,'finished');
+ const outbox=new Database(path.join(work,'qa.db'));
+ try{const id=outbox.prepare('SELECT draw_uuid FROM giveaway_draws WHERE giveaway_id=?').get(gid).draw_uuid;const queued=outbox.prepare("SELECT user_id,status FROM notification_outbox WHERE event_key LIKE ? ORDER BY user_id").all('draw:'+id+':%');assert.deepEqual(queued,[{user_id:'200',status:'pending'},{user_id:'300',status:'pending'}]);}finally{outbox.close();}
+ await call('/api/admin/giveaways/'+gid+'/status',409,owner,{status:'completed'});
+
  console.log('Multi-channel HTTP flow: '+count+' requests OK; approval, block, immutable rules, missing subscriptions, malformed response, join, delayed draw and eligible winner verified');
 }catch(e){console.error(log.slice(-3500));throw e;}
 finally{if(child.exitCode===null){child.kill('SIGTERM');await Promise.race([exit,sleep(2000)]);if(child.exitCode===null)child.kill('SIGKILL');}await rm(work,{recursive:true,force:true});}

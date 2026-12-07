@@ -2685,11 +2685,16 @@ window.loadAdminAdvertising=async function(){
  window.loadOwnerNotificationQueue=async function(status='uncertain'){
   const p=root();try{const [h,rows]=await Promise.all([window.adminFetch('/api/admin/notification-health'),window.adminFetch('/api/admin/notifications?status='+encodeURIComponent(status))]);if(p.dataset.loader!=='loadOwnerNotificationQueue')return;p.replaceChildren();
   add(p,h.worker_recent?'Обработчик очереди отвечает':'Нет свежего подтверждения работы обработчика','h3');if(h.last_tick_ms)add(p,'Последняя проверка: '+new Date(h.last_tick_ms).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК');
-  const labels={pending:'Ожидают',sending:'Отправляются',sent:'Отправлены',failed:'Отказ',uncertain:'Доставка не подтверждена',dismissed:'Закрыты без повтора'};
+  add(p,'Принято MAX — не означает, что сообщение прочитано. При неизвестном результате повтор автоматически не выполняется.');
+  add(p,'Готово к отправке: '+num(h.ready_count));
+  if(h.oldest_pending)add(p,'Старейшая запись в очереди: '+h.oldest_pending+' UTC');
+  if(h.next_send_ms>Date.now())add(p,'Следующая отправка не ранее: '+new Date(h.next_send_ms).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК');
+  btn(p,'Обновить',()=>window.loadOwnerNotificationQueue(status));
+  const labels={pending:'Ожидают',sending:'Отправляются',sent:'Принято MAX',failed:'Отказ',uncertain:'Доставка не подтверждена',dismissed:'Закрыты без повтора'};
   for(const k of Object.keys(labels))btn(p,labels[k]+' · '+num(h.counts[k]),()=>window.loadOwnerNotificationQueue(k));
   add(p,'Выбрано: '+labels[status],'h4');
   if(!rows.length)add(p,'Нет записей.');
-  for(const r of rows){const c=add(p,'','div');c.className='admin-item';add(c,'№ '+r.id+' · MAX ID '+r.user_id,'b');add(c,r.created_at+' UTC · попыток: '+r.attempts);if(r.last_error)add(c,r.last_error);if(status==='failed'&&r.attempts<20)btn(c,'Повторить после отказа',async()=>{if(confirm('Вернуть уведомление в очередь?')){await post('/api/admin/notifications/'+r.id+'/retry',{});await window.loadOwnerNotificationQueue(status);}});if(status==='uncertain')btn(c,'Закрыть без повторной отправки',async()=>{if(confirm('Закрыть запись? Доставка останется неподтверждённой.')){await post('/api/admin/notifications/'+r.id+'/dismiss',{confirmed:true});await window.loadOwnerNotificationQueue(status);}});}
+  for(const r of rows){const c=add(p,'','div');c.className='admin-item';add(c,'№ '+r.id+' · MAX ID '+r.user_id,'b');add(c,r.created_at+' UTC · попыток: '+r.attempts);add(c,'Событие: '+r.event_key);if(r.next_attempt_at&&status==='pending')add(c,'Повтор не ранее: '+new Date(r.next_attempt_at*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК');if(r.last_error)add(c,r.last_error);if(status==='failed'&&r.attempts<20)btn(c,'Повторить после отказа',async()=>{if(confirm('Вернуть уведомление в очередь?')){await post('/api/admin/notifications/'+r.id+'/retry',{});await window.loadOwnerNotificationQueue(status);}});if(status==='uncertain')btn(c,'Закрыть без повторной отправки',async()=>{if(confirm('Закрыть запись? Доставка останется неподтверждённой.')){await post('/api/admin/notifications/'+r.id+'/dismiss',{confirmed:true});await window.loadOwnerNotificationQueue(status);}});}
   }catch(e){p.textContent='Ошибка: '+e.message;}
  };
 })();
