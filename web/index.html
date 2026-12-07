@@ -604,104 +604,124 @@ document.querySelectorAll('#catalog .photo').forEach(function(b){b.style.backgro
 <style id="create-full-style">.create-full h3{margin:20px 0 8px;font-size:15px}.create-hint,.field-note{display:block;color:var(--muted);font-size:12px;line-height:1.45;margin:4px 0 10px}.create-full select{width:100%;padding:13px;margin:6px 0;border-radius:12px;background:transparent;color:inherit;border:1px solid var(--line)}</style>
 <script>function previewGiveaway(){if(window.cropPhotoBusy){showNotice('Фото ещё готовится. Подождите несколько секунд');return}const img=String(window.cropData||'');if(!img||!/^data:image\/(webp|png|jpeg|jpg);base64,/i.test(img)){showNotice('Добавьте и обрежьте фотографию приза');return}const title=(document.getElementById('ctitle')?.value||'').trim(),prize=(document.getElementById('cprize')?.value||'').trim(),description=(document.getElementById('cdesc')?.value||'').trim(),channel=(document.getElementById('cchannel')?.value||'').trim(),date=(document.getElementById('cdate')?.value||''),time=(document.getElementById('ctime')?.value||''),winners=Number(document.getElementById('cwinners')?.value||0);if(!title)return showNotice('Укажите название розыгрыша');if(!prize)return showNotice('Укажите приз');if(!description)return showNotice('Заполните описание и условия');if(!channel)return showNotice('Выберите обязательный канал из списка');if(!date||!time)return showNotice('Укажите дату и время окончания');if(!Number.isInteger(winners)||winners<1||winners>100)return showNotice('Количество победителей: от 1 до 100');const c=document.getElementById('modalContent'),modal=document.getElementById('modal'),mode=document.querySelector('input[name="winnerMode"]:checked')?.value==='manual'?'👤 Вручную':'🤖 Автоматически';if(!c||!modal)return showNotice('Окно предварительного просмотра не найдено');c.innerHTML='<h2>👁️ Предварительный просмотр</h2><img class="modal-photo" src="'+escapeHtml(img)+'" alt="Готовое фото приза"><p>🎁 <b>'+escapeHtml(title)+'</b></p><p>🎁 Приз: '+escapeHtml(prize)+'</p><p>📢 Канал: '+escapeHtml(channel)+'</p><p>🏆 Победителей: '+winners+'</p><p>📅 Окончание: '+escapeHtml(date)+' '+escapeHtml(time)+' МСК</p><p>🎲 Выбор: '+mode+'</p><p class="field-note">Фото подготовлено из выбранного изображения.</p>';modal.classList.add('show')}</script>
 
-<style>.wizard-progress{margin:8px 0 18px}.wizard-count{text-align:center;font-size:13px;color:var(--muted);margin-bottom:8px}.wizard-dots{display:flex;gap:5px;justify-content:center}.wizard-dot{width:8px;height:8px;border-radius:50%;background:#777}.wizard-dot.active{background:#ff9500}.wizard-nav{display:flex;gap:10px;margin-top:20px}.wizard-nav button{flex:1}.wizard-step{display:none}.wizard-step.active{display:block}</style><script id="rg-create-wizard-v2">
+<style>.wizard-progress{margin:8px 0 18px}.wizard-count{text-align:center;font-size:13px;color:var(--muted);margin-bottom:8px}.wizard-dots{display:flex;gap:5px;justify-content:center}.wizard-dot{width:8px;height:8px;border-radius:50%;background:#777}.wizard-dot.active{background:#ff9500}.wizard-nav{display:flex;gap:10px;margin-top:20px}.wizard-nav button{flex:1}.wizard-step{display:none}.wizard-step.active{display:block}</style><script id="rg-create-live-card-v1">
 (function(){
- function initWizard(){
+ function initCard(){
   const box=document.querySelector('#createView .create-wizard');
   if(!box||box.dataset.wizard)return;
-  box.dataset.wizard='2';
-  const original=[...box.children],groups=[];
-  let current=null;
-  for(const n of original){
-   if(n.tagName==='H3'){current=[];groups.push(current);current.push(n);}
-   else if(current)current.push(n);
+  const groups=[];let current=null;
+  for(const node of [...box.children]){
+   if(node.tagName==='H3'){current=[];groups.push(current);current.push(node);}
+   else if(current)current.push(node);
   }
   if(groups.length!==8)return;
-  const title=box.querySelector('h2'),hint=box.querySelector('.create-hint');
-  title.textContent='Создать розыгрыш';hint.textContent='Заполните данные и отправьте конкурс на модерацию';
+  box.dataset.wizard='3';
+  const heading=box.querySelector('h2'),hint=box.querySelector('.create-hint');
+  heading.textContent='Создать розыгрыш';hint.remove();
   const specs=[
-   {icon:'📝',name:'Основное',title:'Расскажите о розыгрыше',desc:'Название, приз и условия участия.',parts:[0,2]},
-   {icon:'🖼️',name:'Фото',title:'Добавьте фото приза',desc:'Выберите изображение и настройте его кадрирование.',parts:[1]},
-   {icon:'📢',name:'Канал',title:'Обязательная подписка',desc:'Выберите подключённый MAX-канал.',parts:[3]},
-   {icon:'🎁',name:'Приз',title:'Получение приза и победители',desc:'Укажите способ получения и количество победителей.',parts:[4,5]},
-   {icon:'📅',name:'Итоги',title:'Дата и способ подведения итогов',desc:'Все даты и время указываются по Москве.',parts:[6,7]},
-   {icon:'✅',name:'Проверка',title:'Проверьте данные',desc:'Убедитесь, что все условия указаны верно.',parts:[]}
+   {icon:'📝',name:'Название и приз',parts:[0]},
+   {icon:'🖼️',name:'Фото приза',parts:[1]},
+   {icon:'📋',name:'Условия участия',parts:[2]},
+   {icon:'📢',name:'Обязательная подписка',parts:[3]},
+   {icon:'🎁',name:'Получение и победители',parts:[4,5]},
+   {icon:'📅',name:'Дата и итоги',parts:[6,7]}
   ];
   const labels={ctitle:'Название розыгрыша',cprize:'Приз',cdesc:'Описание и условия',cdelivery:'Способ получения',cwinners:'Количество победителей',cdate:'Дата окончания',ctime:'Время окончания (МСК)'};
-  const val=id=>String(document.getElementById(id)?.value||'').trim();
-  const selectedMode=()=>document.querySelector('input[name="winnerMode"]:checked')?.value||'auto';
-  const progress=document.createElement('div');progress.className='wizard-progress rg-wizard-progress';
-  progress.innerHTML='<div class="rg-wizard-top"><span class="wizard-count" aria-live="polite"></span><span class="rg-wizard-percent"></span></div><div class="rg-wizard-track" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span></span></div><div class="rg-wizard-stages"></div>';
-  box.append(progress);
+  const get=id=>document.getElementById(id);
+  const val=id=>String(get(id)?.value||'').trim();
+  const photo=()=>/^data:image\/(webp|png|jpeg|jpg);base64,/i.test(String(window.cropData||''))?String(window.cropData):'';
+  const mode=()=>document.querySelector('input[name="winnerMode"]:checked')?.value==='manual'?'Вручную':'Автоматически';
+  const delivery=()=>get('cdelivery')?.selectedOptions?.[0]?.textContent?.trim()||'';
+  const channel=()=>[...box.querySelectorAll('.create-channel-option')].find(x=>x.dataset.link===val('cchannel'))?.querySelector('b')?.textContent?.trim()||val('cchannel');
+  const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   const buttons=groups[7].filter(n=>n.tagName==='BUTTON'&&(n.getAttribute('onclick')||'').includes('Giveaway'));
-  const sections=specs.map((sp,i)=>{
-   const section=document.createElement('div');section.className='wizard-step rg-wizard-step';section.dataset.step=String(i);
-   const head=document.createElement('div');head.className='rg-wizard-heading';
-   const icon=document.createElement('span');icon.className='rg-wizard-icon';icon.textContent=sp.icon;
-   const text=document.createElement('div'),h=document.createElement('h3'),p=document.createElement('p');h.textContent=sp.title;p.textContent=sp.desc;text.append(h,p);head.append(icon,text);section.append(head);
-   for(const g of sp.parts){for(const node of groups[g]){
+  const status=el('div','rg-live-status');status.setAttribute('aria-live','polite');
+  const header=el('div','rg-live-header');header.append(heading,status);box.append(header);
+  const card=el('div','rg-live-card');
+  const cover=el('button','rg-live-cover');cover.type='button';cover.setAttribute('aria-label','Редактировать фото приза');cover.dataset.edit='1';
+  const coverImage=el('img','rg-live-cover-image');coverImage.alt='Фото приза';coverImage.hidden=true;
+  const coverEmpty=el('div','rg-live-cover-empty');coverEmpty.append(el('span','','🖼️'),el('b','','Добавить фото приза'));
+  const coverTag=el('span','rg-live-cover-tag','✎ Фото');cover.append(coverImage,coverEmpty,coverTag);card.append(cover);
+  const titleRow=el('button','rg-live-title');titleRow.type='button';titleRow.dataset.edit='0';
+  titleRow.setAttribute('aria-label','Редактировать название и приз');
+  const titleText=el('div','rg-live-title-copy'),title=el('b','rg-live-title-value'),prize=el('span','rg-live-prize-value');titleText.append(title,prize);
+  titleRow.append(titleText,el('span','rg-live-chevron','›'));card.append(titleRow);
+  const details=el('div','rg-live-details');
+  const tiles=new Map();
+  for(const n of [2,3,4,5]){
+   const sp=specs[n],b=el('button','rg-live-tile');b.type='button';b.dataset.edit=String(n);b.setAttribute('aria-label','Редактировать '+sp.name);
+   const head=el('span','rg-live-tile-head');head.append(el('span','rg-live-icon',sp.icon),el('span','rg-live-label',sp.name),el('span','rg-live-chevron','›'));
+   const value=el('span','rg-live-value');b.append(head,value);details.append(b);tiles.set(n,{b,value});
+  }
+  card.append(details);box.append(card);
+  const editor=el('div','rg-live-editor');editor.hidden=true;
+  const editorHead=el('div','rg-live-editor-head'),returnBtn=el('button','rg-live-return','‹ Назад к карточке');returnBtn.type='button';
+  const editorTitle=el('h3','rg-live-editor-title');editorHead.append(returnBtn,editorTitle);editor.append(editorHead);
+  const panels=specs.map((sp,i)=>{
+   const p=el('div','rg-live-fields');p.dataset.panel=String(i);p.hidden=true;
+   for(const g of sp.parts)for(const node of groups[g]){
     if(node.tagName==='H3'){node.remove();continue;}
     if(buttons.includes(node))continue;
-    if(labels[node.id]){const l=document.createElement('label');l.className='rg-wizard-label';l.htmlFor=node.id;l.textContent=labels[node.id];section.append(l);}
-    section.append(node);
-   }}
-   if(i===5){const summary=document.createElement('div');summary.id='rgWizardSummary';section.append(summary);}
-   box.append(section);return section;
+    if(labels[node.id]){const l=el('label','rg-live-field-label',labels[node.id]);l.htmlFor=node.id;p.append(l);}
+    p.append(node);
+   }
+   if(i===5){
+    const dates=el('div','rg-live-date-pair'),date=get('cdate')||p.querySelector('#cdate');
+    p.insertBefore(dates,date.previousElementSibling);
+    for(const id of ['cdate','ctime']){const input=p.querySelector('#'+id),l=input.previousElementSibling,cell=el('div','');cell.append(l,input);dates.append(cell);}
+   }
+   editor.append(p);return p;
   });
-  const dates=document.createElement('div');dates.className='rg-wizard-date-time';
-  const dateInput=document.getElementById('cdate');
-  sections[4].insertBefore(dates,dateInput.previousElementSibling);
-  for(const id of ['cdate','ctime']){
-   const input=document.getElementById(id),label=input.previousElementSibling,cell=document.createElement('div');
-   cell.append(label,input);dates.append(cell);
-  }
-  const errors=document.createElement('div');errors.className='rg-wizard-error';errors.hidden=true;errors.setAttribute('role','alert');box.append(errors);
-  const nav=document.createElement('div');nav.className='wizard-nav rg-wizard-nav';nav.innerHTML='<button type="button" class="secondary" id="wizBack">Назад</button><button type="button" class="create-btn" id="wizNext">Далее</button>';nav.append(...buttons);box.append(nav);
-  const back=nav.querySelector('#wizBack'),next=nav.querySelector('#wizNext');
-  let i=0,furthest=0;
-  const stages=specs.map((sp,n)=>{const b=document.createElement('button');b.type='button';b.className='rg-wizard-stage';b.textContent=String(n+1);b.title=sp.name;b.setAttribute('aria-label',sp.name);b.onclick=()=>{if(n<=furthest&&n<i){i=n;render();}};progress.querySelector('.rg-wizard-stages').append(b);return b;});
-  function validation(n){
-   if(n===0){if(!val('ctitle'))return ['Укажите название розыгрыша','ctitle'];if(!val('cprize'))return ['Укажите приз','cprize'];if(!val('cdesc'))return ['Заполните описание и условия','cdesc'];}
-   if(n===1){if(window.cropPhotoBusy)return ['Дождитесь обработки фото'];if(!/^data:image\/(webp|png|jpeg|jpg);base64,/i.test(String(window.cropData||'')))return ['Выберите фото приза и завершите кадрирование'];}
-   if(n===2&&!val('cchannel'))return ['Выберите обязательный канал'];
-   if(n===3){if(!val('cdelivery'))return ['Укажите способ получения','cdelivery'];const w=Number(val('cwinners'));if(!Number.isInteger(w)||w<1||w>100)return ['Укажите от 1 до 100 победителей','cwinners'];}
-   if(n===4){if(!val('cdate')||!val('ctime'))return ['Укажите дату и время окончания',!val('cdate')?'cdate':'ctime'];const end=Date.parse(val('cdate')+'T'+val('ctime')+':00+03:00');if(!Number.isFinite(end)||end<=Date.now())return ['Дата окончания должна быть в будущем','cdate'];}
+  box.append(editor);
+  const error=el('div','rg-live-error');error.setAttribute('role','alert');error.hidden=true;box.append(error);
+  const footer=el('div','rg-live-footer');
+  const editorDone=el('button','create-btn rg-live-done','Готово');editorDone.type='button';editorDone.hidden=true;
+  buttons.forEach(b=>{b.type='button';if((b.getAttribute('onclick')||'').includes('preview'))b.textContent='Предварительный просмотр';else b.textContent='Отправить на модерацию';});
+  footer.append(...buttons,editorDone);box.append(footer);
+  let editing=-1;
+  function invalid(i){
+   if(i===0){if(!val('ctitle'))return ['Укажите название розыгрыша','ctitle'];if(!val('cprize'))return ['Укажите приз','cprize'];}
+   if(i===1){if(window.cropPhotoBusy)return ['Дождитесь обработки фото'];if(!photo())return ['Выберите фото приза и завершите кадрирование'];}
+   if(i===2&&!val('cdesc'))return ['Заполните описание и условия','cdesc'];
+   if(i===3&&!val('cchannel'))return ['Выберите обязательный канал'];
+   if(i===4){if(!val('cdelivery'))return ['Укажите способ получения','cdelivery'];const w=Number(val('cwinners'));if(!Number.isInteger(w)||w<1||w>100)return ['Укажите от 1 до 100 победителей','cwinners'];}
+   if(i===5){if(!val('cdate')||!val('ctime'))return ['Укажите дату и время окончания',!val('cdate')?'cdate':'ctime'];const end=Date.parse(val('cdate')+'T'+val('ctime')+':00+03:00');if(!Number.isFinite(end)||end<=Date.now())return ['Дата окончания должна быть в будущем','cdate'];}
    return null;
   }
-  function showError(error){errors.textContent=error[0];errors.hidden=false;if(error[1])document.getElementById(error[1])?.focus({preventScroll:true});}
-  function summary(){
-   const root=document.getElementById('rgWizardSummary');root.replaceChildren();
-   const photo=document.createElement('img');photo.alt='Фото приза';photo.className='rg-wizard-summary-photo';if(/^data:image\//i.test(String(window.cropData||''))){photo.src=window.cropData;root.append(photo);}
-   const dl=document.createElement('dl');
-   const channel=[...document.querySelectorAll('.create-channel-option')].find(x=>x.dataset.link===val('cchannel'))?.querySelector('b')?.textContent||val('cchannel');
-   const rows=[['Название',val('ctitle'),0],['Приз',val('cprize'),0],['Условия',val('cdesc'),0],['Канал',channel,2],['Получение',document.getElementById('cdelivery')?.selectedOptions?.[0]?.textContent,3],['Победителей',val('cwinners'),3],['Окончание',val('cdate')+' · '+val('ctime')+' МСК',4],['Выбор победителя',selectedMode()==='manual'?'Вручную':'Автоматически',4]];
-   for(const [label,value,step] of rows){const row=document.createElement('div');const dt=document.createElement('dt'),dd=document.createElement('dd'),b=document.createElement('button');dt.textContent=label;dd.textContent=value||'—';b.type='button';b.className='rg-wizard-edit';b.textContent='Изменить';b.setAttribute('aria-label','Изменить: '+label);b.onclick=()=>{i=step;render();};row.append(dt,dd,b);dl.append(row);}
-   root.append(dl);
+  function showError(v){error.textContent=v[0];error.hidden=false;if(v[1])get(v[1])?.focus({preventScroll:true});}
+  function refresh(){
+   const img=photo();coverImage.hidden=!img;coverEmpty.hidden=!!img;coverTag.hidden=!img;if(img&&coverImage.getAttribute('src')!==img)coverImage.src=img;
+   title.textContent=val('ctitle')||'Название розыгрыша';prize.textContent=val('cprize')?'🎁 '+val('cprize'):'Укажите приз';
+   titleRow.classList.toggle('rg-live-filled',!invalid(0));cover.classList.toggle('rg-live-filled',!invalid(1));
+   const values={2:val('cdesc')||'Добавить условия',3:channel()||'Выбрать канал',4:delivery()+' · '+(val('cwinners')||'1')+' побед.',5:val('cdate')&&val('ctime')?val('cdate').split('-').reverse().join('.')+' · '+val('ctime')+' МСК · '+mode():'Указать дату и время'};
+   for(const [i,t] of tiles){t.value.textContent=values[i];t.b.classList.toggle('rg-live-filled',!invalid(i));}
+   const count=specs.reduce((a,_,i)=>a+(invalid(i)?0:1),0);
+   status.textContent=count===6?'✓ Всё заполнено':count+' из 6 заполнено';status.classList.toggle('rg-live-complete',count===6);
   }
-  function render(){
-   errors.hidden=true;errors.textContent='';
-   sections.forEach((s,n)=>{s.classList.toggle('active',n===i);s.setAttribute('aria-hidden',String(n!==i));});
-   const percent=Math.round((i+1)/specs.length*100);
-   progress.querySelector('.wizard-count').textContent='Шаг '+(i+1)+' из '+specs.length+' · '+specs[i].name;
-   progress.querySelector('.rg-wizard-percent').textContent=percent+'%';
-   progress.querySelector('.rg-wizard-track').setAttribute('aria-valuenow',String(percent));
-   progress.querySelector('.rg-wizard-track span').style.width=percent+'%';
-   stages.forEach((b,n)=>{b.classList.toggle('active',n===i);b.classList.toggle('done',n<i);b.disabled=n>=i;b.setAttribute('aria-current',n===i?'step':'false');b.textContent=n<i?'✓':String(n+1);});
-   back.disabled=i===0;next.hidden=i===5;buttons.forEach(b=>b.hidden=i!==5);nav.classList.toggle('rg-wizard-last',i===5);
-   if(i===5)summary();
-   box.scrollTop=0;sections[i].scrollTop=0;
+  function displayCard(){
+   editing=-1;box.dataset.editing='false';editor.hidden=true;panels.forEach(p=>p.hidden=true);card.hidden=false;editorDone.hidden=true;buttons.forEach(b=>b.hidden=false);error.hidden=true;refresh();card.scrollTop=0;
   }
-  back.onclick=()=>{if(i>0){i--;render();}};
-  next.onclick=()=>{const error=validation(i);if(error){showError(error);return;}if(i<5){i++;furthest=Math.max(furthest,i);render();}};
-  box.addEventListener('input',()=>{errors.hidden=true;});
-  box.addEventListener('change',()=>{errors.hidden=true;});
-  // Guard both existing preview and submit actions, preserving their server-side validation.
-  box.addEventListener('click',e=>{const btn=e.target.closest('button');if(!buttons.includes(btn))return;for(let n=0;n<5;n++){const error=validation(n);if(error){e.preventDefault();e.stopImmediatePropagation();i=n;render();showError(error);return;}}},true);
-  render();
+  function edit(i){
+   if(!specs[i])return;
+   editing=i;box.dataset.editing='true';card.hidden=true;editor.hidden=false;editorTitle.textContent=specs[i].icon+' '+specs[i].name;
+   panels.forEach((p,n)=>p.hidden=n!==i);buttons.forEach(b=>b.hidden=true);editorDone.hidden=false;error.hidden=true;editor.scrollTop=0;
+  }
+  card.addEventListener('click',e=>{const b=e.target.closest('button[data-edit]');if(b)edit(Number(b.dataset.edit));});
+  returnBtn.onclick=displayCard;
+  editorDone.onclick=()=>{const v=invalid(editing);if(v){showError(v);return;}displayCard();};
+  footer.addEventListener('click',e=>{
+   const b=e.target.closest('button');if(!buttons.includes(b))return;
+   for(let i=0;i<specs.length;i++){const v=invalid(i);if(v){e.preventDefault();e.stopImmediatePropagation();edit(i);showError(v);return;}}
+  },true);
+  box.addEventListener('input',()=>{error.hidden=true;refresh();});
+  box.addEventListener('change',()=>{error.hidden=true;refresh();});
+  const photoPreview=get('photoPreview');if(photoPreview)new MutationObserver(refresh).observe(photoPreview,{attributes:true,attributeFilter:['src']});
+  new MutationObserver(refresh).observe(panels[3],{childList:true,subtree:true,attributes:true,attributeFilter:['value','class']});
+  document.getElementById('rgNavCreate')?.addEventListener('click',displayCard);
+  displayCard();
  }
- if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initWizard,{once:true});else initWizard();
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initCard,{once:true});else initCard();
 })();
-
 </script>
 
 <style id="wizard-neat-fields">.create-wizard input,.create-wizard textarea,.create-wizard select{background:#0b151c!important;border:1px solid var(--line)!important;border-radius:8px!important;color:#fff!important;box-shadow:none!important}.create-wizard input,.create-wizard select{height:32px!important;padding:0 8px!important;font-size:10px!important}.create-wizard textarea{min-height:100px!important;padding:9px!important;font-size:10px!important}.create-wizard .photo-upload,.create-wizard .winner-mode label{background:#0b151c;border:1px solid var(--line);border-radius:8px}.create-wizard .photo-upload{padding:10px}.create-wizard .winner-mode{border:0;padding:0}.create-wizard .winner-mode label{padding:10px}.create-wizard .field-note{padding:0 2px}</style>
@@ -3304,60 +3324,63 @@ observer.observe(document.body,{childList:true,subtree:true,characterData:true})
 </style>
 <style id="rg-colored-icons-v1">.rg-ui-icon{color:inherit!important;filter:drop-shadow(0 1px 1px #0005)} .rg-ad-icon .rg-ui-icon{width:26px!important;height:26px!important}.nav .rg-ui-icon{width:23px!important;height:23px!important}.owner-icon .rg-ui-icon{width:21px!important;height:21px!important}</style>
 <style id="rg-native-color-icons-v2">.rg-color-pictogram{font-family:"Noto Color Emoji","Apple Color Emoji","Segoe UI Emoji",sans-serif!important;font-weight:400!important;font-style:normal!important;line-height:1!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;filter:none!important;background:none!important;border:0!important;box-shadow:none!important;font-size:1.15em!important}.nav .rg-color-pictogram,.rg-ad-icon .rg-color-pictogram{font-size:23px!important}.owner-icon .rg-color-pictogram{font-size:21px!important}</style>
-<style id="rg-create-wizard-compact-v3">
-#createView .create-wizard[data-wizard="2"]{padding:10px!important;overflow:hidden!important;gap:0!important;min-height:0!important}
-#createView .create-wizard[data-wizard="2"]>h2{flex:0 0 auto!important;font-size:19px!important;line-height:1.2!important;color:var(--champagne,var(--gold))!important;margin:0 0 3px!important;text-align:left!important}
-#createView .create-wizard[data-wizard="2"]>.create-hint{flex:0 0 auto!important;font-size:11px!important;line-height:1.25!important;color:var(--muted)!important;margin:0 0 8px!important;text-align:left!important}
-#createView .create-wizard[data-wizard="2"] .rg-wizard-progress{flex:0 0 auto!important;margin:0 0 8px!important;padding:7px 9px!important;background:var(--panel2)!important;border:1px solid var(--line)!important;border-radius:10px!important}
-#createView .rg-wizard-top{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:5px}
-#createView .rg-wizard-top .wizard-count,#createView .rg-wizard-percent{font-size:11px!important;font-weight:700;color:var(--champagne,var(--gold))!important;margin:0!important;text-align:left!important}
-#createView .rg-wizard-track{height:4px;border-radius:8px;background:var(--panel);overflow:hidden}
-#createView .rg-wizard-track span{height:100%;display:block;background:var(--gold);border-radius:8px}
-#createView .rg-wizard-stages{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;margin-top:6px}
-#createView .create-wizard[data-wizard="2"] .rg-wizard-stage{min-width:0!important;width:100%!important;height:27px!important;min-height:27px!important;padding:0!important;margin:0!important;border-radius:7px!important;border:1px solid var(--line)!important;background:var(--panel)!important;color:var(--muted)!important;font-size:12px!important;opacity:1!important;box-shadow:none!important}
-#createView .create-wizard[data-wizard="2"] .rg-wizard-stage.active{background:var(--gold)!important;color:#111!important;border-color:var(--gold)!important;font-weight:800}
-#createView .create-wizard[data-wizard="2"] .rg-wizard-stage.done{background:var(--panel2)!important;color:var(--gold)!important;border-color:var(--gold)!important}
-#createView .create-wizard[data-wizard="2"] .rg-wizard-step.active{flex:0 1 auto!important;min-height:0!important;overflow-y:auto!important;overflow-x:hidden!important;overscroll-behavior:contain;gap:3px!important;padding:8px!important;background:var(--panel)!important;border:1px solid var(--line)!important;border-radius:12px!important;box-sizing:border-box!important}
-#createView .rg-wizard-step.active>*{flex-shrink:0}
-#createView .rg-wizard-heading{display:flex;align-items:center;gap:8px;margin:0 0 4px}
-#createView .rg-wizard-icon{flex:0 0 34px;height:34px;display:grid;place-items:center;background:var(--panel2);border-radius:9px;font-size:21px;line-height:1}
-#createView .create-wizard[data-wizard="2"] .rg-wizard-heading h3{margin:0 0 2px!important;color:var(--text)!important;font-size:15px!important;line-height:1.2!important}
-#createView .create-wizard[data-wizard="2"] .rg-wizard-heading p{margin:0!important;color:var(--muted)!important;font-size:11px!important;line-height:1.25!important}
-#createView .rg-wizard-label{font-size:12px!important;font-weight:650;color:var(--champagne,var(--gold))!important;margin-top:2px!important}
-#createView .create-wizard[data-wizard="2"] input:not([type=hidden]):not([type=radio]):not([type=file]),#createView .create-wizard[data-wizard="2"] textarea,#createView .create-wizard[data-wizard="2"] select{height:39px!important;min-height:39px!important;width:100%!important;padding:7px 9px!important;margin:0 0 2px!important;font-size:14px!important;color:var(--text)!important;background:var(--panel2)!important;border:1px solid var(--line)!important;border-radius:9px!important;box-sizing:border-box!important;color-scheme:dark}
-#createView .create-wizard[data-wizard="2"] textarea{min-height:70px!important;height:70px!important;resize:vertical}
-#createView .create-wizard[data-wizard="2"] input::placeholder,#createView .create-wizard[data-wizard="2"] textarea::placeholder{color:var(--muted)!important}
-#createView .create-wizard[data-wizard="2"] .field-note{color:var(--muted)!important;font-size:11px!important;margin:0 0 3px!important;line-height:1.25!important}
-#createView .create-wizard[data-wizard="2"] .field-examples{display:none!important}
-#createView .create-wizard[data-wizard="2"] .photo-upload,#createView .create-wizard[data-wizard="2"] .winner-mode label,#createView .create-wizard[data-wizard="2"] .create-channel-option,#createView .create-wizard[data-wizard="2"] .create-channel-empty{background:var(--panel2)!important;border:1px solid var(--line)!important;border-radius:9px!important;color:var(--text)!important}
-#createView .create-wizard[data-wizard="2"] .winner-mode label:has(input:checked),#createView .create-wizard[data-wizard="2"] .create-channel-option.selected{border-color:var(--gold)!important}
-#createView .create-wizard[data-wizard="2"] .winner-mode{margin:3px 0!important;padding:0!important;gap:4px!important}
-#createView .create-wizard[data-wizard="2"] .winner-mode label{margin:0!important;padding:7px!important;font-size:12px!important}
-#createView .create-wizard[data-wizard="2"] .winner-mode input[type=radio]{width:17px!important;height:17px!important;min-height:17px!important;accent-color:var(--gold)!important;margin:0 5px 0 0!important;vertical-align:middle}
-#createView .create-wizard[data-wizard="2"] .winner-mode small,#createView .create-wizard[data-wizard="2"] .create-channel-option small{color:var(--muted)!important;font-size:11px!important;line-height:1.25!important;margin-top:3px!important}
-#createView .create-wizard[data-wizard="2"] .create-channel-actions{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:5px!important}
-#createView .create-wizard[data-wizard="2"] .create-channel-actions button{min-height:39px!important;padding:5px!important;font-size:11px!important}
-#createView .create-wizard[data-wizard="2"] #photoReview{margin:4px 0!important;padding:6px!important}
-#createView .create-wizard[data-wizard="2"] #photoReview img{max-height:min(20dvh,130px)!important;object-fit:contain!important}
-#createView .create-wizard[data-wizard="2"] #photoReview small{margin:3px 0!important;line-height:1.2!important}
-#createView .create-wizard[data-wizard="2"] .photo-upload,#createView .create-wizard[data-wizard="2"] #photoEditBtn{min-height:39px!important;margin:3px 0!important;padding:7px!important}
-#createView .create-wizard[data-wizard="2"] .rg-wizard-nav{flex:0 0 auto!important;margin:8px 0 0!important;padding:0!important;border:0!important;gap:5px!important}
-#createView .create-wizard[data-wizard="2"] .rg-wizard-nav button{min-height:42px!important;height:auto!important;padding:8px!important;font-size:12px!important;border-radius:9px!important;line-height:1.25!important;box-shadow:none!important}
-#createView .create-wizard[data-wizard="2"] #wizNext,#createView .create-wizard[data-wizard="2"] button[data-rg-submit-create="1"]{background:var(--gold)!important;color:#111!important;border:1px solid var(--gold)!important;font-weight:750!important}
-#createView .create-wizard[data-wizard="2"] #wizBack,#createView .create-wizard[data-wizard="2"] button[data-rg-preview-create="1"]{background:var(--panel2)!important;color:var(--champagne,var(--gold))!important;border:1px solid var(--line)!important}
-#createView .create-wizard[data-wizard="2"] #wizBack:disabled{opacity:.42!important}
-#createView .create-wizard[data-wizard="2"] .rg-wizard-nav button[hidden],#createView .rg-wizard-error[hidden]{display:none!important}
-#createView .create-wizard[data-wizard="2"] .rg-wizard-last{grid-template-columns:1fr 1.5fr!important}
-#createView .create-wizard[data-wizard="2"] .rg-wizard-last button[data-rg-submit-create="1"]{grid-column:1/-1}
-#createView .rg-wizard-error{flex:0 0 auto;color:#fff!important;background:var(--panel2);border:1px solid var(--gold);border-radius:8px;padding:6px;margin-top:5px;font-size:12px;line-height:1.25}
-#createView .rg-wizard-summary-photo{display:block;width:100%;height:64px;object-fit:contain;background:var(--panel2);border-radius:8px}
-#createView #rgWizardSummary dl{margin:3px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 8px}
-#createView #rgWizardSummary dl>div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 4px;padding:1px 0 3px;border-bottom:1px solid var(--line)}
-#createView #rgWizardSummary dt{font-size:11px;color:var(--muted);grid-column:1}
-#createView #rgWizardSummary dd{font-size:12px;color:var(--text);grid-column:1/-1;grid-row:2;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.25}
-#createView .create-wizard[data-wizard="2"] .rg-wizard-edit{grid-column:2;grid-row:1;align-self:center;background:transparent!important;color:var(--champagne,var(--gold))!important;border:1px solid var(--line)!important;border-radius:7px!important;font-size:10px!important;margin:0!important;padding:3px 4px!important;min-height:24px!important;height:24px!important;min-width:0!important;width:auto!important;box-shadow:none!important}
-#createView .rg-wizard-date-time{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px} #createView .rg-wizard-date-time>div{display:flex;flex-direction:column;min-width:0;gap:3px}
-@media(max-height:700px){#createView .create-wizard[data-wizard="2"]{padding:7px!important}#createView .create-wizard[data-wizard="2"] .rg-wizard-step.active{padding:6px!important}#createView .rg-wizard-summary-photo{height:48px}#createView .create-wizard[data-wizard="2"]>.create-hint{margin-bottom:5px!important}}
+<style id="rg-create-live-card-style-v1">
+#createView .create-wizard[data-wizard="3"]{padding:9px!important;overflow:hidden!important;gap:7px!important;min-height:0!important;background:transparent!important;border:0!important;box-shadow:none!important}
+#createView .create-wizard[data-wizard="3"] [hidden]{display:none!important}
+#createView .rg-live-header{display:flex;align-items:center;justify-content:space-between;gap:6px;flex:0 0 auto}
+#createView .create-wizard[data-wizard="3"] .rg-live-header h2{color:var(--champagne,var(--gold))!important;font-size:19px!important;line-height:1.2!important;margin:0!important;text-align:left!important}
+#createView .rg-live-status{font-size:11px;color:var(--muted);white-space:nowrap;line-height:1.2}
+#createView .rg-live-status.rg-live-complete{color:#8fe0a2}
+#createView .rg-live-card{display:flex;flex-direction:column;flex:0 1 auto;min-height:0;gap:6px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:14px;padding:8px;background:var(--panel)}
+#createView .create-wizard[data-wizard="3"] .rg-live-card button{box-sizing:border-box!important;width:100%!important;min-width:0!important;min-height:0!important;height:auto!important;margin:0!important;padding:0!important;text-align:left!important;border:0!important;box-shadow:none!important;background:transparent!important;color:var(--text)!important;font-size:13px!important;font-weight:400!important;transform:none!important}
+#createView .create-wizard[data-wizard="3"] .rg-live-cover{position:relative!important;height:clamp(96px,19dvh,155px)!important;flex:0 0 auto!important;overflow:hidden!important;border:1px dashed var(--line)!important;border-radius:10px!important;background:var(--panel2)!important}
+#createView .rg-live-cover-image{width:100%;height:100%;object-fit:cover;display:block}
+#createView .rg-live-cover-empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--champagne,var(--gold))}
+#createView .rg-live-cover-empty span{font-size:29px;line-height:1}
+#createView .rg-live-cover-empty b{font-size:13px}
+#createView .rg-live-cover-tag{position:absolute;right:7px;bottom:7px;padding:5px 8px;border-radius:6px;background:#090909d9;color:var(--champagne,var(--gold));font-size:11px}
+#createView .create-wizard[data-wizard="3"] .rg-live-title{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:7px!important;padding:6px 2px!important}
+#createView .rg-live-title-copy{min-width:0;display:grid;gap:3px}
+#createView .rg-live-title-value{font-size:19px;font-weight:750;color:var(--champagne,var(--gold));overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#createView .rg-live-prize-value{font-size:13px;color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#createView .rg-live-title.rg-live-filled .rg-live-prize-value{color:var(--text)}
+#createView .rg-live-chevron{font-size:21px;color:var(--gold);line-height:1;flex-shrink:0}
+#createView .rg-live-details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+#createView .create-wizard[data-wizard="3"] .rg-live-tile{min-height:59px!important;padding:7px!important;border:1px solid var(--line)!important;border-radius:9px!important;background:var(--panel2)!important;display:flex!important;flex-direction:column!important;gap:4px!important;justify-content:center!important;align-items:stretch!important}
+#createView .rg-live-tile-head{display:flex;align-items:center;gap:4px;min-width:0}
+#createView .rg-live-icon{font-size:17px;line-height:1}
+#createView .rg-live-label{flex:1;min-width:0;font-size:11px;color:var(--champagne,var(--gold));line-height:1.15;font-weight:700}
+#createView .rg-live-value{font-size:12px;line-height:1.25;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+#createView .rg-live-filled .rg-live-value{color:var(--text)}
+#createView .rg-live-editor{flex:0 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+#createView .rg-live-editor-head{display:grid;gap:6px;margin-bottom:8px}
+#createView .create-wizard[data-wizard="3"] .rg-live-return{height:29px!important;min-height:29px!important;background:transparent!important;color:var(--champagne,var(--gold))!important;border:0!important;box-shadow:none!important;margin:0!important;padding:0!important;font-size:12px!important;text-align:left!important;align-self:start!important}
+#createView .create-wizard[data-wizard="3"] .rg-live-editor-title{margin:0!important;font-size:16px!important;color:var(--text)!important;line-height:1.3!important}
+#createView .rg-live-fields{display:flex;flex-direction:column;gap:5px}
+#createView .rg-live-field-label{font-size:12px;color:var(--champagne,var(--gold));font-weight:700;margin:3px 0 0}
+#createView .create-wizard[data-wizard="3"] input:not([type=hidden]):not([type=radio]):not([type=file]),#createView .create-wizard[data-wizard="3"] textarea,#createView .create-wizard[data-wizard="3"] select{height:40px!important;min-height:40px!important;width:100%!important;padding:7px 9px!important;margin:0!important;font-size:14px!important;background:var(--panel2)!important;color:var(--text)!important;border:1px solid var(--line)!important;border-radius:9px!important;color-scheme:dark;box-sizing:border-box!important}
+#createView .create-wizard[data-wizard="3"] textarea{height:120px!important;min-height:100px!important;max-height:180px!important;resize:vertical}
+#createView .create-wizard[data-wizard="3"] .field-examples{display:none!important}
+#createView .create-wizard[data-wizard="3"] .field-note{font-size:11px!important;line-height:1.3!important;margin:3px 0!important;color:var(--muted)!important}
+#createView .create-wizard[data-wizard="3"] .winner-mode{margin:0!important;padding:0!important;gap:5px!important}
+#createView .create-wizard[data-wizard="3"] .winner-mode label{padding:8px!important;margin:0!important;background:var(--panel2)!important;border-color:var(--line)!important;font-size:12px!important}
+#createView .create-wizard[data-wizard="3"] .winner-mode label:has(input:checked){border-color:var(--gold)!important}
+#createView .create-wizard[data-wizard="3"] .winner-mode input[type=radio]{width:17px!important;height:17px!important;min-height:17px!important;accent-color:var(--gold)!important;margin:0 5px 0 0!important}
+#createView .create-wizard[data-wizard="3"] .winner-mode small{font-size:11px!important;line-height:1.25!important;margin:3px 0 0 22px!important}
+#createView .rg-live-date-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+#createView .rg-live-date-pair>div{display:flex;flex-direction:column;gap:3px;min-width:0}
+#createView .create-wizard[data-wizard="3"] .photo-upload,#createView .create-wizard[data-wizard="3"] #photoEditBtn{min-height:40px!important;margin:3px 0!important;background:var(--panel2)!important}
+#createView .create-wizard[data-wizard="3"] #photoReview{margin:4px 0!important;padding:6px!important}
+#createView .create-wizard[data-wizard="3"] #photoReview img{max-height:120px!important;object-fit:contain!important}
+#createView .create-wizard[data-wizard="3"] .create-channel-actions{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:5px!important}
+#createView .create-wizard[data-wizard="3"] .create-channel-actions button{min-height:40px!important;padding:6px!important;font-size:11px!important}
+#createView .rg-live-error{flex:0 0 auto;border:1px solid var(--gold);border-radius:8px;color:var(--text);background:var(--panel2);padding:6px 8px;font-size:12px;line-height:1.25}
+#createView .rg-live-footer{flex:0 0 auto;display:grid;gap:5px}
+#createView .create-wizard[data-wizard="3"] .rg-live-footer button{width:100%!important;min-height:40px!important;height:auto!important;margin:0!important;padding:8px 10px!important;line-height:1.25!important;font-size:13px!important;border-radius:9px!important;box-shadow:none!important}
+#createView .create-wizard[data-wizard="3"] .rg-live-footer button[data-rg-submit-create],#createView .create-wizard[data-wizard="3"] .rg-live-done{background:var(--gold)!important;color:#111!important;border:1px solid var(--gold)!important;font-weight:800!important}
+#createView .create-wizard[data-wizard="3"] .rg-live-footer button[data-rg-preview-create]{background:var(--panel2)!important;color:var(--champagne,var(--gold))!important;border:1px solid var(--line)!important}
+@media(max-height:700px){#createView .create-wizard[data-wizard="3"]{padding:6px!important;gap:5px!important}#createView .rg-live-card{padding:6px;gap:5px}#createView .create-wizard[data-wizard="3"] .rg-live-cover{height:96px!important}#createView .create-wizard[data-wizard="3"] .rg-live-footer button{min-height:38px!important}}
+
 </style>
 </body>
 </html>
