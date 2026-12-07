@@ -2851,12 +2851,31 @@ window.loadAdminAdvertising=async function(){
     select.disabled=true;try{await req('/api/admin/payment-sandbox/orders',{tariff_id:t.id,expected_amount_kopecks:t.price_kopecks,request_key:requestKey,confirmed:true});if(current())await window.loadOwnerPaymentSandbox();}finally{select.disabled=false;}
    });create.disabled=!d.tariffs.length;
    const serviceLabels={analytics_start:'Аналитика Старт',analytics_pro:'Аналитика PRO',extra_max_channel:'Дополнительный канал MAX',promotion:'Продвижение розыгрыша',catalog_ad:'Реклама в каталоге',home_ad:'Баннер на главной'};
+   const date=v=>new Date(v).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК';
+   const slots=add(panel,'','div');slots.className='admin-item';add(slots,'Тестовые рекламные места','h4');
+   add(slots,'По одному месту каждого вида. Бронирование только после имитации оплаты; настоящая реклама не запускается.');
+   for(const slot of d.slots||[])add(slots,serviceLabels[slot.service]+': '+(slot.available_now?'Свободно на ближайшие 24 часа':'Первый свободный период с '+date(slot.earliest_start_ms)));
+   const states={active:'Действует в тесте',scheduled:'Запланировано',expired:'Срок услуги истёк',unassigned:'Тестовое право не привязано к розыгрышу'};
+
    const labels={pending:'Ожидает тестового результата',simulated_paid:'Оплата смоделирована',cancelled:'Отменён',expired:'Срок истёк'};
    for(const o of d.rows){
     const c=add(panel,'','div');c.className='admin-item';add(c,'№ '+o.id+' · '+o.title,'h4');add(c,money(o.amount_kopecks)+' · '+labels[o.status]);add(c,'Действителен до: '+new Date(o.expires_ms).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК');
     if(o.simulated_fulfillment)add(c,'Тестовая выдача зафиксирована один раз. Реальный доступ не изменён.');
     if(o.service_spec)add(c,'Услуга: '+serviceLabels[o.service_spec.service]+' · лимит: '+o.service_spec.units+(o.service_spec.duration_days?' · срок: '+o.service_spec.duration_days+' дн.':' · на один розыгрыш'));
     if(o.test_entitlement)add(c,'Тестовое право создано. '+(o.test_entitlement.ends_ms?'Расчётный срок до '+new Date(o.test_entitlement.ends_ms).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК.':'Один дополнительный канал.')+' Реальная активация выключена.');
+    if(o.service_state)add(c,states[o.service_state]||'Тестовый статус');
+    if(o.test_entitlement?.ends_ms)add(c,'Период: '+date(o.test_entitlement.starts_ms)+' — '+date(o.test_entitlement.ends_ms));
+    if(o.renewal_of)add(c,'Продление заказа № '+o.renewal_of);
+    const tariff=d.tariffs.find(t=>t.id===o.tariff_id&&t.service_spec.service===o.service_spec?.service);
+    if(o.can_renew&&tariff){
+     const renewalKey=key();
+     btn(c,'Создать заказ на продление',async()=>{
+      if(!confirm('Продлить тестовую услугу за '+money(tariff.price_kopecks)+'? Реальной оплаты не будет.'))return;
+      await req('/api/admin/payment-sandbox/orders',{tariff_id:tariff.id,expected_amount_kopecks:tariff.price_kopecks,request_key:renewalKey,renewal_of:o.id,confirmed:true});
+      if(current())await window.loadOwnerPaymentSandbox();
+     });
+    }
+
 
     if(o.status==='pending'){
      const reference=key();

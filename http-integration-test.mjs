@@ -178,6 +178,23 @@ try{
  await call('/api/admin/payment-sandbox/orders/'+second.id+'/result',409,owner,settle);
  await call('/api/admin/payment-sandbox/orders/'+second.id+'/result',200,owner,{status:'cancelled',confirmed:true});
  const sandbox=await call('/api/admin/payment-sandbox',200,owner);assert.equal(sandbox.rows.length,2);assert.equal(sandbox.rows.filter(r=>r.simulated_fulfillment).length,1);assert.equal(sandbox.payments_connected,false);
+ const renewBody={...orderBody,request_key:'qa-payment-renew-0001',renewal_of:order.id};
+ const renew=(await call('/api/admin/payment-sandbox/orders',200,owner,renewBody)).order;
+ assert.equal(renew.renewal_of,order.id);
+ const renewResult=await call('/api/admin/payment-sandbox/orders/'+renew.id+'/result',200,owner,{...settle,reference:'qa-payment-renew-result-01'});
+ assert.equal(renewResult.order.service_state,'scheduled');
+ assert.equal(renewResult.order.test_entitlement.starts_ms,paid.order.test_entitlement.ends_ms);
+ await call('/api/admin/payment-sandbox/orders',409,owner,{...renewBody,request_key:'qa-payment-renew-0002'});
+ const adTariff=(await call('/api/admin/finance/tariffs',200,owner,{title:'Реклама в каталоге',kind:'advertising',description:'QA',price_kopecks:9900,duration_days:1})).id;
+ const adBody={tariff_id:adTariff,expected_amount_kopecks:9900,confirmed:true};
+ const ad1=(await call('/api/admin/payment-sandbox/orders',200,owner,{...adBody,request_key:'qa-payment-ad-order-01'})).order;
+ const ad2=(await call('/api/admin/payment-sandbox/orders',200,owner,{...adBody,request_key:'qa-payment-ad-order-02'})).order;
+ await call('/api/admin/payment-sandbox/orders/'+ad1.id+'/result',200,owner,{...settle,amount_kopecks:9900,reference:'qa-payment-ad-result-01'});
+ await call('/api/admin/payment-sandbox/orders/'+ad2.id+'/result',409,owner,{...settle,amount_kopecks:9900,reference:'qa-payment-ad-result-02'});
+ const slots=(await call('/api/admin/payment-sandbox',200,owner)).slots;
+ assert.equal(slots.find(x=>x.service==='catalog_ad').available_now,false);
+ assert.equal(slots.find(x=>x.service==='home_ad').available_now,true);
+ await call('/api/admin/finance/tariffs/'+adTariff+'/archive',200,owner,{});
  assert.deepEqual((await call('/api/admin/finance',200,owner)).periods,finance.periods);
  await call('/api/admin/finance/tariffs/'+testTariff+'/archive',200,owner,{});
 

@@ -247,6 +247,14 @@ try{
  await payPanel.getByText('Услуга: Аналитика Старт · лимит: 1 · срок: 7 дн.',{exact:true}).waitFor();
  await payPanel.getByText(/Тестовое право создано/).waitFor();
  assert.equal(await payPanel.getByRole('button',{name:'Смоделировать оплату',exact:true}).count(),0);
+ await payPanel.getByRole('heading',{name:'Тестовые рекламные места',exact:true}).waitFor();
+ await payPanel.getByText('Действует в тесте',{exact:true}).waitFor();
+ await payPanel.getByRole('button',{name:'Создать заказ на продление',exact:true}).click();
+ await payPanel.getByText('Продление заказа № 1',{exact:true}).waitFor();
+ await payPanel.getByRole('button',{name:'Смоделировать оплату',exact:true}).click();
+ await payPanel.getByText('Запланировано',{exact:true}).waitFor();
+ assert.equal(await payPanel.getByRole('button',{name:'Создать заказ на продление',exact:true}).count(),1);
+
  checks++;console.log('PASS payment sandbox owner UI, draft selection, simulated payment and no live service');
  const desktop=await pageFor(100,1280,800);await desktop.locator('#adminNav').click();await desktop.waitForTimeout(300);await geometry(desktop,'desktop admin');
  assert.deepEqual(errors,[],'uncaught browser errors');assert.deepEqual(bad,[],'server errors');console.log('Browser QA: '+checks+' checks OK; no uncaught JS errors or HTTP 5xx');
