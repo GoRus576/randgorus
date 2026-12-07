@@ -66,6 +66,13 @@ try{
  await call('/api/admin/moderators',200,owner,{user_id:'200',permissions:managerRights});
  const manager=(await login(200)).token;
  assert.equal((await call('/api/auth/session',200,manager)).is_admin,false);
+ const legal=await call('/api/legal/status',200,manager);
+ await call('/api/legal/accept',200,manager,{version:legal.version,documents:['agreement','privacy']});
+ const accepted=await call('/api/legal/status',200,manager);
+ assert.ok(accepted.accepted.agreement&&accepted.accepted.privacy);
+ await call('/api/profile',403,manager);
+ await call('/api/giveaways',403,manager);
+ await call('/api/admin/legal-profile',403,manager);
  await call('/api/admin/summary',403,manager);
  await call('/api/admin/finance',403,manager);
  await call('/api/admin/advertising',403,manager);
