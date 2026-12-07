@@ -6,15 +6,24 @@ import { fileURLToPath } from 'url';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import { initializeDatabase } from '../db-schema.js';
+import { createModerators, RIGHTS } from '../moderator-rights.js';
+import { createAds } from '../advertising.js';
+import { createPromotions } from '../promotions.js';
+import { createNotificationQueue } from '../notification-queue.js';
+import { createFinance } from '../finance.js';
+import { createOrganizerAccess } from '../organizer-access.js';
+import { createMaintenance } from '../maintenance.js';
+import { validMaxId, confirmedChannelOwner } from '../channel-ownership.js';
 import { commitmentForActivation, computeDrawOutcome, DRAW_PROTOCOL_VERSION } from '../draw-proof.js';
+import { readBonusWeights } from '../weighted-draw.js';
 
 process.umask(0o077);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const PRIZE_IMAGE_DIR = path.join(__dirname, '..', 'data', 'prize-images');
-fs.mkdirSync(PRIZE_IMAGE_DIR, { recursive: true });
 dotenv.config({ path: path.join(__dirname, '..', '.env'), quiet: true });
+const PRIZE_IMAGE_DIR = process.env.RG_PRIZE_IMAGE_DIR || path.join(__dirname,'..','prize-images');
+fs.mkdirSync(PRIZE_IMAGE_DIR, { recursive: true });
 
 const app = express();
 app.set('trust proxy', 'loopback');
@@ -22,9 +31,39 @@ const DB_PATH = process.env.RG_DB_PATH || path.join(__dirname, '..', 'randgorus.
 const db = new Database(DB_PATH);
 db.function('rg_lower', { deterministic: true }, value => String(value ?? '').toLocaleLowerCase('ru-RU'));
 
-const ADMIN_ID = String(process.env.ADMIN_ID || '14939950');
+const ADMIN_ID = String(process.env.ADMIN_ID || '');
+if(ADMIN_ID && (!/^[1-9]\d{0,15}$/.test(ADMIN_ID)||!Number.isSafeInteger(Number(ADMIN_ID))))throw Error('Invalid ADMIN_ID');
+const TEST_CHANNEL_ID = String(process.env.RG_TEST_CHANNEL_ID || '');
+if(TEST_CHANNEL_ID && (!/^-?[1-9]\d{0,15}$/.test(TEST_CHANNEL_ID)||!Number.isSafeInteger(Number(TEST_CHANNEL_ID))))throw Error('Invalid RG_TEST_CHANNEL_ID');
 const MAX_TOKEN = process.env.MAX_TOKEN || '';
+if(MAX_TOKEN && !ADMIN_ID)throw Error('ADMIN_ID required for authenticated test contour');
+const RG_PORT = Number(process.env.RG_PORT || 8080);
+if(!Number.isInteger(RG_PORT)||RG_PORT<1024||RG_PORT>65535)throw Error('Invalid RG_PORT');
+const BACKUP_STATUS_FILE = process.env.RG_BACKUP_STATUS_FILE || path.join(__dirname,'..','data-backups','status.json');
 const MAX_API = 'https://platform-api2.max.ru';
+// Independent MAX readiness; local liveness must not cause restart loops during API outages.
+let maxProbe={state:MAX_TOKEN?'not_checked':'not_configured',checked_at:null,last_success_at:null};
+let maxProbeBusy=false;
+async function refreshMaxProbe(){
+  if(!MAX_TOKEN||maxProbeBusy)return;
+  maxProbeBusy=true;
+  let state='unavailable';
+  try{
+    const bot=await maxApi('/me');
+    state=validMaxId(bot?.user_id,true)&&bot?.is_bot===true?'ok':'unexpected_response';
+  }catch(e){
+    state=[401,403].includes(Number(e.status))?'auth_error':Number(e.status)===429?'rate_limited':'unavailable';
+  }finally{
+    const checked_at=new Date().toISOString();
+    maxProbe={state,checked_at,last_success_at:state==='ok'?checked_at:maxProbe.last_success_at};
+    maxProbeBusy=false;
+  }
+}
+function maxProbeStatus(){
+  const age=maxProbe.checked_at===null?null:Math.max(0,Math.floor((Date.now()-Date.parse(maxProbe.checked_at))/1000));
+  return {...maxProbe,state:age!==null&&age>180?'stale':maxProbe.state,age_sec:age};
+}
+
 const MAIN_PROMO_CHANNEL_LINK = 'https://max.ru/channel_randgorus';
 const MAIN_PROMO_CHANNEL_NORMALIZED = 'max.ru/channel_randgorus';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -82,6 +121,9 @@ function enqueueNotification(eventKey, userId, message, format = 'html') {
 }
 
 initializeDatabase(db);
+const maintenance=createMaintenance(db);
+const moderators = createModerators(db, ADMIN_ID);
+const notificationQueue=createNotificationQueue(db);
 
 app.disable('x-powered-by');
 app.set('trust proxy', 'loopback');
@@ -93,6 +135,16 @@ app.use((req, res, next) => {
   next();
 });
 app.use(express.json({ limit: '8mb' }));
+app.use((req,res,next)=>{
+  if (!req.path.startsWith('/api/')) return next();
+  if (req.path === '/api/health' || req.path === '/api/auth/max') return next();
+  const session = readSession(req);
+  if (!session) return res.status(401).json({error:'Закрытое тестирование'});
+  const moderatorSelfService = (req.method==='GET' && req.path==='/api/legal/status') || (req.method==='POST' && req.path==='/api/legal/accept');
+  if(session.userId!==ADMIN_ID && (!moderators.rights(session.userId).length || !(req.path.startsWith('/api/admin/') || ['/api/auth/session','/api/auth/logout'].includes(req.path) || moderatorSelfService))) return res.status(403).json({error:'Доступ запрещён'});
+  return next();
+});
+
 const validatePositiveRouteInt = (req, res, next, value) => {
   const raw = String(value || '');
   if (!/^\d{1,15}$/.test(raw)) return res.status(400).json({ error: 'Некорректный идентификатор' });
@@ -106,7 +158,7 @@ app.get('/api/health', async (req, res) => {
   try {
     const dbOk = db.prepare('SELECT 1 ok').get()?.ok === 1;
     const ok = dbOk && !!MAX_TOKEN;
-    res.status(ok ? 200 : 503).json({ ok, db: dbOk, max_api_configured: !!MAX_TOKEN, uptime_sec: Math.floor(process.uptime()) });
+    res.status(ok ? 200 : 503).json({ ok, db: dbOk, max_api_configured: !!MAX_TOKEN, max_api_state:maxProbeStatus().state, uptime_sec: Math.floor(process.uptime()) });
   } catch (e) {
     res.status(503).json({ ok: false, db: false, max_api_configured: !!MAX_TOKEN });
   }
@@ -348,6 +400,7 @@ function addParticipantAtomic(giveawayId, userId) {
     if (!inserted.changes) return { ok: false, reason: 'duplicate' };
     const count = db.prepare('SELECT COUNT(*) count FROM giveaway_participants WHERE giveaway_id=?').get(Number(giveawayId)).count;
     recordGiveawayEvent(Number(giveawayId), 'participant_joined', String(userId), { participant_count: Number(count || 0) });
+    promotions.onJoin(Number(giveawayId),String(userId));
     return { ok: true, count: Number(count || 0) };
   });
   return tx.immediate();
@@ -423,10 +476,10 @@ function publicGiveawayResults(giveawayId) {
     const profile = normalizeMaxProfileUrl(x.max_profile_url);
     return { place: i + 1, name: String(x.first_name || 'Победитель').slice(0, 100), profile_url: profile && profile !== null ? profile : '' };
   });
-  const draw = db.prepare('SELECT draw_uuid,participants_count,participants_hash,eligible_participants_count,ineligible_participants_count,eligible_participants_hash,eligibility_verified,draw_seed_reveal,draw_commitment,draw_randomness_hash,draw_material_hash,algorithm,protocol_version,drawn_at FROM giveaway_draws WHERE giveaway_id=? ORDER BY id DESC LIMIT 1').get(Number(giveawayId));
+  const draw = db.prepare('SELECT draw_uuid,participants_count,participants_hash,eligible_participants_count,ineligible_participants_count,eligible_participants_hash,eligibility_verified,draw_seed_reveal,draw_commitment,draw_randomness_hash,draw_material_hash,algorithm,protocol_version,drawn_at,bonus_weights_hash,total_ticket_count,eligible_ticket_count FROM giveaway_draws WHERE giveaway_id=? ORDER BY id DESC LIMIT 1').get(Number(giveawayId));
   return {
     winners,
-    audit: draw ? { draw_uuid: draw.draw_uuid, participants_count: draw.participants_count, participants_hash: draw.participants_hash || '', eligible_participants_count: draw.eligible_participants_count, ineligible_participants_count: draw.ineligible_participants_count, eligible_participants_hash: draw.eligible_participants_hash || '', eligibility_verified: Number(draw.eligibility_verified || 0) === 1, protocol_version: Number(draw.protocol_version || 1), algorithm: draw.algorithm || '', draw_commitment: draw.draw_commitment || '', draw_seed_reveal: draw.draw_seed_reveal || '', draw_randomness_hash: draw.draw_randomness_hash || '', draw_material_hash: draw.draw_material_hash || '', drawn_at: draw.drawn_at } : null
+    audit: draw ? { draw_uuid: draw.draw_uuid, participants_count: draw.participants_count, participants_hash: draw.participants_hash || '', eligible_participants_count: draw.eligible_participants_count, ineligible_participants_count: draw.ineligible_participants_count, eligible_participants_hash: draw.eligible_participants_hash || '', eligibility_verified: Number(draw.eligibility_verified || 0) === 1, protocol_version: Number(draw.protocol_version || 1), algorithm: draw.algorithm || '', draw_commitment: draw.draw_commitment || '', draw_seed_reveal: draw.draw_seed_reveal || '', draw_randomness_hash: draw.draw_randomness_hash || '', draw_material_hash: draw.draw_material_hash || '', drawn_at: draw.drawn_at, bonus_weights_hash:draw.bonus_weights_hash||'',total_ticket_count:draw.total_ticket_count||0,eligible_ticket_count:draw.eligible_ticket_count||0 } : null
   };
 }
 
@@ -442,7 +495,7 @@ function cleanSessions() {
   const now = Date.now();
   for (const [token, session] of sessions) if (session.expiresAt <= now) sessions.delete(token);
   for (const [token, item] of chatStreamTokens) if (item.expiresAt <= now) chatStreamTokens.delete(token);
-  for (const store of [maxAuthAttempts, maxAuthGlobalAttempts, adminCodeAttempts, adminGlobalAttempts, chatMessageAttempts, giveawayCreateAttempts, joinAttempts, drawAttempts, channelRefreshAttempts, channelStatusAttempts, channelListAttempts, chatStreamTokenAttempts, imageAiAttempts, imageAiGlobalAttempts]) {
+  for (const store of [maxAuthAttempts, maxAuthGlobalAttempts, adminCodeAttempts, adminGlobalAttempts, chatMessageAttempts, giveawayCreateAttempts, joinAttempts, drawAttempts, channelRefreshAttempts, channelStatusAttempts, channelListAttempts, chatStreamTokenAttempts, imageAiAttempts, imageAiGlobalAttempts, bonusInviteAttempts]) {
     for (const [key, row] of store) if (!row || row.resetAt <= now) store.delete(key);
   }
   db.prepare('DELETE FROM web_sessions WHERE expires_at<=?').run(now);
@@ -528,6 +581,12 @@ function requireAdmin(req, res) {
     return null;
   }
   return session;
+}
+
+function requireRight(req,res,...rights){
+ const actor=requireUser(req,res);if(!actor)return null;
+ if(isAdminSession(actor)|| (actor.userId!==ADMIN_ID && rights.some(r=>moderators.has(actor.userId,r))))return actor;
+ res.status(403).json({error:'Недостаточно полномочий'});return null;
 }
 
 function hasLegalAcceptance(userId, documentKey, version = LEGAL_VERSION) {
@@ -637,6 +696,14 @@ function validateMaxInitData(initData) {
 }
 
 async function maxApi(pathname, options = {}) {
+  const testMethod = String(options.method || 'GET').toUpperCase();
+  if (testMethod !== 'GET') {
+    const allowed = testMethod === 'POST'
+      && pathname === '/messages'
+      && !!TEST_CHANNEL_ID && String(options.query?.chat_id) === TEST_CHANNEL_ID
+      && Object.keys(options.query || {}).length === 1;
+    if (!allowed) throw new Error('Внешнее действие запрещено в тестовой версии');
+  }
   if (!MAX_TOKEN) throw new Error('MAX API не настроен');
   const url = new URL(pathname.replace(/^\//, ''), `${MAX_API}/`);
   if (options.query) for (const [key, value] of Object.entries(options.query)) if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
@@ -703,30 +770,30 @@ function saveGiveawayReport(giveawayId, userId, reasonText) {
   const gid = Number(giveawayId), uid = String(userId || ''), text = cleanForMessage(reasonText || 'Жалоба без уточнения', 1000);
   if (!Number.isInteger(gid) || gid <= 0 || !/^\d+$/.test(uid)) return { ok: false, message: 'Не удалось сохранить жалобу' };
   const g = db.prepare('SELECT id,title,status,organizer_id FROM giveaways WHERE id=?').get(gid);
-  if (!g || !['active','finished','completed'].includes(String(g.status))) return { ok: false, message: 'Конкурс недоступен для жалобы' };
-  if (String(g.organizer_id || '') === uid) return { ok: false, message: 'Организатор не может жаловаться на свой конкурс' };
+  if (!g || !['active','finished','completed'].includes(String(g.status))) return { ok: false, message: 'Розыгрыш недоступен для жалобы' };
+  if (String(g.organizer_id || '') === uid) return { ok: false, message: 'Организатор не может жаловаться на свой розыгрыш' };
   const duplicate = db.prepare("SELECT 1 FROM giveaway_reports WHERE giveaway_id=? AND user_id=? AND created_at>=datetime('now','-1 day') LIMIT 1").get(gid, uid);
   if (duplicate) return { ok: true, duplicate: true, message: 'Ваша жалоба уже принята' };
   const r = db.prepare("INSERT INTO giveaway_reports(giveaway_id,user_id,reason_code,reason_text,status) VALUES(?,?,?,?,'new')").run(gid, uid, 'web', text);
   recordGiveawayMetric(gid, 'report', uid);
   recordGiveawayEvent(gid, 'reported', uid, { source: 'mini_app', reason_text: text });
-  enqueueNotification('report:web:' + gid + ':' + Number(r.lastInsertRowid), ADMIN_ID, '⚠️ ЖАЛОБА НА КОНКУРС\n\nID: ' + gid + '\n🎁 ' + cleanForMessage(g.title, 200) + '\n👤 Пользователь: ' + uid + '\nПричина: ' + text, 'plain');
-  return { ok: true, message: 'Жалоба принята. Модератор проверит конкурс' };
+  enqueueNotification('report:web:' + gid + ':' + Number(r.lastInsertRowid), ADMIN_ID, '⚠️ ЖАЛОБА НА РОЗЫГРЫШ\n\nID: ' + gid + '\n🎁 ' + cleanForMessage(g.title, 200) + '\n👤 Пользователь: ' + uid + '\nПричина: ' + text, 'plain');
+  return { ok: true, message: 'Жалоба принята. Модератор проверит розыгрыш' };
 }
 
 async function publishGiveawayToMainChannelWeb(giveawayId) {
   const gid = Number(giveawayId);
   const g = db.prepare('SELECT * FROM giveaways WHERE id=?').get(gid);
-  if (!g || g.status !== 'active' || !publicReadyGiveaway(g)) return { ok: false, skipped: true, message: 'Конкурс не готов к публикации в канал' };
+  if (!g || g.status !== 'active' || !publicReadyGiveaway(g)) return { ok: false, skipped: true, message: 'Розыгрыш не готов к публикации в канал' };
   if (String(g.main_channel_published_at || '').trim()) return { ok: true, skipped: true, message: 'Уже опубликовано в канале' };
-  const channel = db.prepare("SELECT * FROM channels WHERE normalized_link=? AND active=1 AND is_channel=1 AND bot_is_admin=1 ORDER BY updated_at DESC LIMIT 1").get(MAIN_PROMO_CHANNEL_NORMALIZED);
+  const channel = db.prepare("SELECT * FROM channels WHERE chat_id=? AND active=1 AND is_channel=1 AND bot_is_admin=1 ORDER BY updated_at DESC LIMIT 1").get(TEST_CHANNEL_ID ? Number(TEST_CHANNEL_ID) : 0);
   if (!channel) return { ok: false, message: 'Главный канал RandGoRus не подключён или бот не администратор' };
-  const text = '🎁 <b>НОВЫЙ КОНКУРС В RANDGORUS</b>\n\n🎁 <b>' + cleanForMessage(g.title, 200) + '</b>\n🏆 Приз: ' + cleanForMessage(g.prize, 200) + '\n👥 Победителей: ' + Number(g.winners_count || 1) + '\n📅 Окончание: ' + cleanForMessage(g.end_date, 20) + ' ' + cleanForMessage(g.end_time, 10) + ' (МСК)\n\n📋 Условия:\n' + cleanForMessage(g.description, 600) + '\n\nНажмите кнопку ниже, чтобы открыть RandGoRus и участвовать.\n\n⚠️ Нажимая «Участвовать», вы соглашаетесь с Политикой конфиденциальности RandGoRus и передачей публичных данных вашего профиля организатору розыгрыша.';
+  const text = '🎁 <b>НОВЫЙ РОЗЫГРЫШ В RANDGORUS</b>\n\n🎁 <b>' + cleanForMessage(g.title, 200) + '</b>\n🏆 Приз: ' + cleanForMessage(g.prize, 200) + '\n👥 Победителей: ' + Number(g.winners_count || 1) + '\n📅 Окончание: ' + cleanForMessage(g.end_date, 20) + ' ' + cleanForMessage(g.end_time, 10) + ' (МСК)\n\n📋 Условия:\n' + cleanForMessage(g.description, 600) + '\n\nНажмите кнопку ниже, чтобы открыть RandGoRus и участвовать.\n\n⚠️ Нажимая «Участвовать», вы соглашаетесь с Политикой конфиденциальности RandGoRus и передачей публичных данных вашего профиля организатору розыгрыша.';
   const data = await maxApi('/messages', { method: 'POST', query: { chat_id: Number(channel.chat_id) }, body: { text, format: 'html', attachments: [{ type: 'inline_keyboard', payload: { buttons: [[{ type: 'open_app', text: '🎁 Открыть RandGoRus', web_app: BOT_NAME }]] } }] } });
   const messageId = String(data?.message?.body?.mid || data?.message?.mid || data?.message?.id || '');
   db.prepare("UPDATE giveaways SET main_channel_published_at=datetime('now'),main_channel_message_id=? WHERE id=? AND COALESCE(main_channel_published_at,'')=''").run(messageId, gid);
   recordGiveawayMetric(gid, 'main_channel_publish', ADMIN_ID);
-  recordGiveawayEvent(gid, 'published_to_main_channel', ADMIN_ID, { source: 'web_admin', channel_chat_id: Number(channel.chat_id), channel_link: MAIN_PROMO_CHANNEL_LINK, message_id: messageId });
+  recordGiveawayEvent(gid, 'published_to_main_channel', ADMIN_ID, { source: 'web_admin', channel_chat_id: Number(channel.chat_id), channel_link: String(channel.link||''), message_id: messageId });
   return { ok: true, message: 'Опубликовано в канале RandGoRus' };
 }
 
@@ -740,9 +807,10 @@ async function verifyChannelMember(chatId, userId) {
   }
 }
 
-async function inspectChannelBinding(chatId, ownerId, expectedUrl = '') {
+async function inspectChannelBinding(chatId, ownerId, expectedUrl = '', existingGiveaway = false) {
+  if (!existingGiveaway && rgBlocked(ownerId,chatId)) return {status:'blocked',connected:false,chat_id:Number(chatId)};
   const id = Number(chatId);
-  if (!Number.isFinite(id) || id === 0) return { status: 'invalid', connected: false, chat_id: id };
+  if (!validMaxId(id) || !validMaxId(ownerId,true)) return { status: 'invalid', connected: false, chat_id: id };
   try {
     const chat = await maxApi(`/chats/${id}`);
     if (String(chat?.type || '').toLowerCase() !== 'channel') {
@@ -769,6 +837,11 @@ async function inspectChannelBinding(chatId, ownerId, expectedUrl = '') {
     }
 
     const isAdmin = !!membership?.is_admin || !!membership?.is_owner;
+    if (isAdmin) {
+      if(!await confirmedChannelOwner({members:(cid,uid)=>maxApi(`/chats/${cid}/members`,{query:{user_ids:String(uid),count:1}})},id,chat,ownerId))return {status:'wrong_owner',connected:false,chat_id:id};
+    }
+
+    if(!existingGiveaway&&rgBlocked(ownerId,id))return {status:'blocked',connected:false,chat_id:id};
     const normalized = normalizeMaxLink(liveLink || expectedUrl);
     db.prepare(`UPDATE channels SET owner_user_id=?,title=?,link=?,normalized_link=?,is_channel=1,bot_is_admin=?,active=1,updated_at=datetime('now') WHERE chat_id=?`).run(String(ownerId), String(chat?.title || ''), liveLink || String(expectedUrl || ''), normalized, isAdmin ? 1 : 0, id);
     return {
@@ -790,51 +863,25 @@ async function inspectChannelBinding(chatId, ownerId, expectedUrl = '') {
 }
 
 async function verifyChannelBinding(chatId, ownerId, expectedUrl = '') {
-  const result = await inspectChannelBinding(chatId, ownerId, expectedUrl);
+  const result = await inspectChannelBinding(chatId, ownerId, expectedUrl, true);
   if (!result.connected) return null;
   return db.prepare('SELECT * FROM channels WHERE chat_id=?').get(Number(chatId)) || null;
 }
 
 async function discoverChannelsForOwner(ownerId) {
-  const owner = String(ownerId || '');
-  if (!/^\d+$/.test(owner)) return { discovered: 0, error: '' };
-  let discovered = 0;
-  let marker = null;
-  try {
-    for (let page = 0; page < 3; page++) {
-      const query = { count: 100 };
-      if (marker != null) query.marker = marker;
-      const data = await maxApi('/chats', { query });
-      const chats = Array.isArray(data?.chats) ? data.chats : [];
-      for (const chat of chats) {
-        const chatType = String(chat?.type || '').toLowerCase();
-        if (!['channel','chat'].includes(chatType)) continue;
-        if (chat?.owner_id != null && String(chat.owner_id) !== owner) continue;
-        const id = Number(chat.chat_id);
-        if (!Number.isFinite(id) || id === 0) continue;
-        const link = String(chat.link || '');
-        const title = String(chat.title || 'Канал');
-        const isChannel = chatType === 'channel' ? 1 : 0;
-        try {
-          db.prepare("INSERT INTO channels(chat_id,owner_user_id,title,link,normalized_link,is_channel,bot_is_admin,active,updated_at) VALUES(?,?,?,?,?,?,0,1,datetime('now')) ON CONFLICT(chat_id) DO UPDATE SET owner_user_id=excluded.owner_user_id,title=excluded.title,link=excluded.link,normalized_link=excluded.normalized_link,is_channel=excluded.is_channel,active=1,updated_at=datetime('now')")
-            .run(id, owner, title, link, normalizeMaxLink(link), isChannel);
-          const state = await inspectChannelBinding(id, owner, link);
-          if (['connected','added_not_admin'].includes(String(state.status || ''))) discovered++;
-        } catch (e) {
-          console.error('Channel discovery item skipped:', e.message);
-        }
-      }
-      marker = data?.marker ?? null;
-      if (!marker || !chats.length) break;
-    }
-    return { discovered, error: '' };
-  } catch (e) {
-    console.error('Channel discovery:', e.message);
-    return { discovered, error: String(e.message || e || '') };
+  const rows = db.prepare('SELECT chat_id,link FROM channels WHERE owner_user_id=?').all(String(ownerId));
+  let discovered=0;
+  for (const row of rows) {
+    const state=await inspectChannelBinding(row.chat_id,ownerId,row.link);
+    if (['connected','added_not_admin'].includes(state.status)) discovered++;
   }
+  return {discovered,error:''};
 }
 
+function rgBlocked(owner,chat){return !!db.prepare("SELECT 1 FROM rg_blocks WHERE platform='MAX' AND revoked_at IS NULL AND ((kind='organizer' AND target_id=?) OR (kind='channel' AND target_id=?)) LIMIT 1").get(String(owner),String(chat));}
+
 async function connectedChannelFor(ownerId, channelUrl) {
+  if (rgBlocked(ownerId,'')) return null;
   const normalized = normalizeMaxLink(channelUrl);
   if (!normalized) return null;
   await discoverChannelsForOwner(ownerId);
@@ -843,8 +890,9 @@ async function connectedChannelFor(ownerId, channelUrl) {
     const rows = db.prepare('SELECT * FROM channels WHERE owner_user_id=? AND active=1 ORDER BY updated_at DESC').all(String(ownerId));
     row = rows.find(x => normalizeMaxLink(x.link) === normalized) || null;
   }
-  if (!row) return null;
-  return await verifyChannelBinding(row.chat_id, ownerId, channelUrl);
+  if (!row || rgBlocked(ownerId,row.chat_id)) return null;
+  const verified = await verifyChannelBinding(row.chat_id, ownerId, channelUrl);
+  return rgBlocked(ownerId,row.chat_id) ? null : verified;
 }
 
 function participantsFor(giveawayId) {
@@ -880,8 +928,8 @@ async function drawGiveaway(giveawayId, mode = 'admin') {
     const existing = db.prepare('SELECT user_id FROM giveaway_winners WHERE giveaway_id=? ORDER BY id').all(id).map(x => String(x.user_id));
     return { success: false, alreadyFinished: true, giveaway: initial, winners: existing, participantsCount: participantsFor(id).length };
   }
-  if (initial.status !== 'active') throw new Error('Конкурс не активен');
-  if (!giveawayExpired(initial)) throw new Error('Время конкурса ещё не закончилось');
+  if (initial.status !== 'active') throw new Error('Розыгрыш не активен');
+  if (!giveawayExpired(initial)) throw new Error('Время розыгрыша ещё не закончилось');
 
   const eligibility = await eligibleParticipantsAtDraw(initial);
   const drawUuid = crypto.randomUUID();
@@ -904,7 +952,7 @@ async function drawGiveaway(giveawayId, mode = 'admin') {
     const ineligible = participants.filter(x => !eligibleSet.has(x));
     const markEligibility = db.prepare("UPDATE giveaway_participants SET eligible_at_draw=?,eligibility_checked_at=datetime('now'),eligibility_reason=? WHERE giveaway_id=? AND user_id=?");
     for (const userId of participants) markEligibility.run(eligibleSet.has(userId) ? 1 : 0, eligibleSet.has(userId) ? 'subscribed' : 'not_subscribed', id, userId);
-    const outcome = computeDrawOutcome({ giveaway: g, participants, eligible });
+    const outcome = computeDrawOutcome({ giveaway: g, participants, eligible, bonusWeights: Number(g.draw_protocol_version)===3?readBonusWeights(db,g.id):undefined });
     const winners = outcome.winners;
     const participantsHash = outcome.participantsHash;
     const eligibleHash = outcome.eligibleHash;
@@ -915,14 +963,14 @@ async function drawGiveaway(giveawayId, mode = 'admin') {
       const profile = normalizeMaxProfileUrl(user?.max_profile_url || '');
       ins.run(id, userId, String(user?.first_name || 'Победитель').slice(0, 100), profile === null ? '' : profile);
     }
-    db.prepare('INSERT INTO giveaway_draws(giveaway_id,draw_uuid,mode,participants_count,participants_hash,eligible_participants_count,ineligible_participants_count,eligible_participants_hash,eligibility_verified,draw_seed_reveal,draw_commitment,draw_randomness_hash,draw_material_hash,algorithm,protocol_version,winners_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id, drawUuid, String(mode), participants.length, participantsHash, eligible.length, ineligible.length, eligibleHash, 1, outcome.seedReveal, outcome.commitment, outcome.randomnessHash, outcome.materialHash, outcome.algorithm, outcome.protocolVersion, JSON.stringify(winners));
+    db.prepare('INSERT INTO giveaway_draws(giveaway_id,draw_uuid,mode,participants_count,participants_hash,eligible_participants_count,ineligible_participants_count,eligible_participants_hash,eligibility_verified,draw_seed_reveal,draw_commitment,draw_randomness_hash,draw_material_hash,algorithm,protocol_version,winners_json,bonus_weights_json,bonus_weights_hash,total_ticket_count,eligible_ticket_count) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id, drawUuid, String(mode), participants.length, participantsHash, eligible.length, ineligible.length, eligibleHash, 1, outcome.seedReveal, outcome.commitment, outcome.randomnessHash, outcome.materialHash, outcome.algorithm, outcome.protocolVersion, JSON.stringify(winners),outcome.weightsJson||'[]',outcome.weightsHash||'',outcome.totalTickets||0,outcome.eligibleTickets||0);
     recordGiveawayEvent(id, 'draw_completed', String(mode), { draw_uuid: drawUuid, participants: participants.length, eligible: eligible.length, ineligible: ineligible.length, winners: winners.length, protocol_version: outcome.protocolVersion, algorithm: outcome.algorithm, commitment: outcome.commitment || null });
     return { kind: 'drawn', giveaway: g, winners, participants, eligible, ineligible, drawUuid, protocolVersion: outcome.protocolVersion };
   });
 
   const result = tx.immediate();
   if (result.kind === 'missing') throw new Error('Розыгрыш не найден');
-  if (result.kind === 'invalid') throw new Error('Конкурс не активен');
+  if (result.kind === 'invalid') throw new Error('Розыгрыш не активен');
   if (result.kind === 'stale') throw new Error('Состав участников изменился во время проверки. Повторите жеребьёвку');
   if (result.kind === 'finished') {
     return { success: false, alreadyFinished: true, giveaway: result.giveaway, winners: result.winners, participantsCount: result.participantsCount };
@@ -969,6 +1017,7 @@ app.post('/api/auth/max', (req, res) => {
   if (Buffer.byteLength(initData, 'utf8') > 16 * 1024) return res.status(413).json({ error: 'Данные входа MAX слишком большие' });
   try {
     const user = validateMaxInitData(initData);
+    if (user.id !== ADMIN_ID && !moderators.rights(user.id).length) return res.status(403).json({error:'Закрытое тестирование'});
     db.prepare(`INSERT INTO users(max_user_id,first_name,avatar_url) VALUES(?,?,?) ON CONFLICT(max_user_id) DO UPDATE SET first_name=CASE WHEN excluded.first_name<>'' THEN excluded.first_name ELSE users.first_name END,avatar_url=CASE WHEN excluded.avatar_url<>'' THEN excluded.avatar_url ELSE users.avatar_url END`).run(user.id, user.firstName, user.avatarUrl || '');
     const session = issueSession(user.id, user.id === ADMIN_ID);
     res.json({ success: true, token: session.token, expires_at: session.expiresAt, user: { id: user.id, first_name: user.firstName, avatar_url: user.avatarUrl || '' }, is_admin: user.id === ADMIN_ID });
@@ -980,7 +1029,7 @@ app.post('/api/auth/max', (req, res) => {
 app.get('/api/auth/session', (req, res) => {
   const s = requireUser(req, res); if (!s) return;
   const u = db.prepare('SELECT max_user_id,first_name,avatar_url FROM users WHERE max_user_id=?').get(s.userId) || { max_user_id: s.userId, avatar_url: '' };
-  res.json({ success: true, user: u, is_admin: isAdminSession(s), expires_at: s.expiresAt });
+  res.json({ success: true, user: u, is_admin: isAdminSession(s), moderator_permissions: isAdminSession(s)?[]:moderators.rights(s.userId), expires_at: s.expiresAt });
 });
 
 app.post('/api/auth/logout', (req, res) => {
@@ -1094,6 +1143,8 @@ app.get('/api/giveaways/:id', (req, res) => {
   g.is_participant = participant;
   g.is_organizer = organizer;
   g.can_chat = !!s && (isAdminSession(s) || organizer || participant);
+  g.bonus_rules=promotions.publicRules(g.id);
+  if(participant)Object.assign(g,promotions.ticketInfo(g.id,s.userId)||{});
   if (['completed','finished'].includes(String(g.status))) g.results = publicGiveawayResults(g.id);
   delete g._organizer_id;
   delete g._channel_chat_id;
@@ -1202,7 +1253,7 @@ app.get('/api/giveaways/:id/stats', (req, res) => {
   const s = requireUser(req, res); if (!s) return;
   const id = Number(req.params.id);
   const g = db.prepare('SELECT id,title,status,organizer_id,main_channel_published_at,main_channel_message_id,rejection_reason FROM giveaways WHERE id=?').get(id);
-  if (!g) return res.status(404).json({ error: 'Конкурс не найден' });
+  if (!g) return res.status(404).json({ error: 'Розыгрыш не найден' });
   if (!isAdminSession(s) && String(g.organizer_id || '') !== String(s.userId)) return res.status(403).json({ error: 'Статистика доступна только организатору' });
   res.setHeader('Cache-Control', 'no-store');
   res.json({ giveaway: g, stats: giveawayStats(id) });
@@ -1218,6 +1269,7 @@ app.post('/api/giveaways', async (req, res) => {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(createRequestKey)) return res.status(400).json({ error: 'Некорректный идентификатор запроса создания' });
   const alreadyCreated = db.prepare('SELECT id,status FROM giveaways WHERE organizer_id=? AND create_request_key=? LIMIT 1').get(s.userId, createRequestKey);
   if (alreadyCreated) return res.json({ success: true, id: Number(alreadyCreated.id), status: String(alreadyCreated.status), idempotent: true });
+  const paused=maintenance.active('create');if(paused)return res.status(503).json({error:'Создание розыгрышей временно недоступно: '+paused.reason,maintenance:true});
   const title = String(b.title || '').trim(), prize = String(b.prize || '').trim(), description = String(b.description || '').trim();
   if (!title || !prize || !description) return res.status(400).json({ error: 'Заполните название, приз и условия' });
   if (title.length > 200) return res.status(400).json({ error: 'Название: не более 200 символов' });
@@ -1245,7 +1297,7 @@ app.post('/api/giveaways', async (req, res) => {
   const createLimit = consumeWindowAttempt(giveawayCreateAttempts, s.userId, 20, 60 * 60 * 1000);
   if (!createLimit.allowed) {
     res.setHeader('Retry-After', String(createLimit.retryAfter));
-    return res.status(429).json({ error: 'Слишком много созданных конкурсов за короткое время. Попробуйте позже' });
+    return res.status(429).json({ error: 'Слишком много созданных розыгрышей за короткое время. Попробуйте позже' });
   }
   let channel;
   try { channel = await connectedChannelFor(s.userId, channelUrl); } catch { channel = null; }
@@ -1265,11 +1317,13 @@ app.post('/api/giveaways', async (req, res) => {
     }
     if (storedImage?.filename) removePrizeImage(storedImage.filename);
     if (giveawayId) db.prepare("DELETE FROM giveaways WHERE id=? AND status='pending' AND organizer_id=? AND create_request_key=?").run(giveawayId, s.userId, createRequestKey);
+    if(String(e.message).includes('RG_BLOCKED'))return res.status(409).json({error:'Организатор или канал ограничен администратором'});
+    if(String(e.message).includes('RG_MAINTENANCE_CREATE'))return res.status(503).json({error:'Создание розыгрышей временно недоступно',maintenance:true});
     console.error('Create giveaway image storage:', e);
-    return res.status(500).json({ error: 'Не удалось сохранить фотографию конкурса' });
+    return res.status(500).json({ error: 'Не удалось сохранить фотографию розыгрыша' });
   }
   recordGiveawayEvent(giveawayId, 'created', s.userId, { source: 'mini_app', status: 'pending', image_version: 'manual-crop-v1' });
-  enqueueNotification(`giveaway:${giveawayId}:moderation:new`, ADMIN_ID, `🔔 НОВЫЙ КОНКУРС НА МОДЕРАЦИЮ\n\nID: ${giveawayId}\n🎁 ${title}\n🏆 ${prize}\n📅 ${endDate} ${endTime}`, 'plain');
+  enqueueNotification(`giveaway:${giveawayId}:moderation:new`, ADMIN_ID, `🔔 НОВЫЙ РОЗЫГРЫШ НА МОДЕРАЦИЮ\n\nID: ${giveawayId}\n🎁 ${title}\n🏆 ${prize}\n📅 ${endDate} ${endTime}`, 'plain');
   res.json({ success: true, id: giveawayId, status: 'pending' });
 });
 
@@ -1325,6 +1379,7 @@ app.get('/api/me/:kind', (req, res) => {
   const fetched = db.prepare(sql).all(id, limit + 1, offset);
   const hasMore = fetched.length > limit;
   const rows = fetched.slice(0, limit);
+  if(k==='participations')for(const row of rows)Object.assign(row,promotions.ticketInfo(row.id,id)||{});
   if (k === 'giveaways') {
     for (const row of rows) row.can_draw = row.status === 'active' && row.winner_mode === 'manual' && giveawayExpired(row);
   }
@@ -1353,7 +1408,7 @@ app.post('/api/profile', (req, res) => {
 app.post('/api/profile/mode', (req, res) => {
   const s = requireUser(req, res); if (!s) return;
   const mode = String(req.body?.mode || '').trim().toLowerCase();
-  if (!['contestant','organizer'].includes(mode)) return res.status(400).json({ error: 'Выберите режим: конкурсант или организатор' });
+  if (!['contestant','organizer'].includes(mode)) return res.status(400).json({ error: 'Выберите режим: участник или организатор' });
   db.prepare(`INSERT INTO users(max_user_id,app_mode) VALUES(?,?) ON CONFLICT(max_user_id) DO UPDATE SET app_mode=excluded.app_mode`).run(s.userId, mode);
   res.setHeader('Cache-Control', 'no-store');
   res.json({ success: true, app_mode: mode });
@@ -1383,9 +1438,9 @@ app.put('/api/giveaways/:id', async (req, res) => {
   const b = req.body || {}, g = db.prepare('SELECT * FROM giveaways WHERE id=?').get(Number(req.params.id));
   if (!g) return res.status(404).json({ error: 'Не найден' });
   if (String(g.organizer_id) !== s.userId) return res.status(403).json({ error: 'Нет доступа' });
-  if (['finished','completed'].includes(String(g.status))) return res.status(409).json({ error: 'Завершённый конкурс редактировать нельзя' });
+  if (['finished','completed'].includes(String(g.status))) return res.status(409).json({ error: 'Завершённый розыгрыш редактировать нельзя' });
   const participantCount = Number(db.prepare('SELECT COUNT(*) count FROM giveaway_participants WHERE giveaway_id=?').get(g.id)?.count || 0);
-  if (participantCount > 0) return res.status(409).json({ error: 'После появления первого участника условия конкурса изменять нельзя' });
+  if (participantCount > 0) return res.status(409).json({ error: 'После появления первого участника условия розыгрыша изменять нельзя' });
   const title = String(b.title ?? g.title).trim();
   const description = String(b.description ?? g.description).trim();
   const prize = String(b.prize ?? g.prize).trim();
@@ -1425,14 +1480,14 @@ app.put('/api/giveaways/:id', async (req, res) => {
   if (!committed.ok) {
     if (committed.reason === 'missing') return res.status(404).json({ error: 'Розыгрыш не найден' });
     if (committed.reason === 'forbidden') return res.status(403).json({ error: 'Нет доступа' });
-    if (committed.reason === 'participants') return res.status(409).json({ error: 'После появления первого участника условия конкурса изменять нельзя' });
-    return res.status(409).json({ error: 'Конкурс уже изменён или завершён. Обновите данные и повторите' });
+    if (committed.reason === 'participants') return res.status(409).json({ error: 'После появления первого участника условия розыгрыша изменять нельзя' });
+    return res.status(409).json({ error: 'Розыгрыш уже изменён или завершён. Обновите данные и повторите' });
   }
   const changedFields = [];
   for (const [name, before, after] of [['title',g.title,title],['prize',g.prize,prize],['description',g.description,description],['end_date',g.end_date,endDate],['end_time',g.end_time,endTime],['winners_count',g.winners_count,winners],['delivery_type',g.delivery_type,delivery],['channel_url',g.channel_url,channelUrl],['winner_mode',g.winner_mode,mode],['timezone_offset',g.timezone_offset,tz]]) if (String(before ?? '') !== String(after ?? '')) changedFields.push(name);
   recordGiveawayEvent(g.id, 'edited_by_organizer', s.userId, { changed_fields: changedFields, remoderation: committed.remoderation, resulting_status: committed.status, draw_commitment_reset: true });
   if (committed.remoderation) {
-    enqueueNotification(`giveaway:${g.id}:remoderation:${Date.now()}`, ADMIN_ID, `✏️ КОНКУРС ИЗМЕНЁН ОРГАНИЗАТОРОМ\n\nID: ${g.id}\n🎁 ${title}\n\nКонкурс отправлен на повторную модерацию.`, 'plain');
+    enqueueNotification(`giveaway:${g.id}:remoderation:${Date.now()}`, ADMIN_ID, `✏️ РОЗЫГРЫШ ИЗМЕНЁН ОРГАНИЗАТОРОМ\n\nID: ${g.id}\n🎁 ${title}\n\nРозыгрыш отправлен на повторную модерацию.`, 'plain');
   }
   res.json({ success: true, status: committed.status, remoderation: committed.remoderation });
 });
@@ -1448,9 +1503,9 @@ app.post('/api/giveaways/:id/draw', async (req, res) => {
   const g = db.prepare('SELECT * FROM giveaways WHERE id=?').get(id);
   if (!g) return res.status(404).json({ error: 'Розыгрыш не найден' });
   if (String(g.organizer_id) !== s.userId) return res.status(403).json({ error: 'Только организатор может запустить жеребьёвку' });
-  if (g.winner_mode !== 'manual') return res.status(409).json({ error: 'Для этого конкурса включён автоматический выбор победителя' });
-  if (g.status !== 'active') return res.status(409).json({ error: 'Конкурс уже не активен' });
-  if (!giveawayExpired(g)) return res.status(409).json({ error: 'Победителей можно выбрать только после окончания конкурса' });
+  if (g.winner_mode !== 'manual') return res.status(409).json({ error: 'Для этого розыгрыша включён автоматический выбор победителя' });
+  if (g.status !== 'active') return res.status(409).json({ error: 'Розыгрыш уже не активен' });
+  if (!giveawayExpired(g)) return res.status(409).json({ error: 'Победителей можно выбрать только после окончания розыгрыша' });
   try {
     const result = await drawGiveaway(id, 'manual_web');
     res.json({ success: true, status: 'finished', participants: result.participantsCount, eligible_participants: result.eligibleParticipantsCount ?? null, ineligible_participants: result.ineligibleParticipantsCount ?? null, winners: result.winners });
@@ -1477,7 +1532,7 @@ app.get('/api/channels/connection-status', async (req, res) => {
   for (const row of rows) {
     const updatedMs = row.updated_at ? Date.parse(String(row.updated_at).replace(' ', 'T') + 'Z') : 0;
     const cacheFresh = Number.isFinite(updatedMs) && Date.now() - updatedMs < 15_000;
-    const state = Number(row.active) === 1 && Number(row.is_channel) === 1 && Number(row.bot_is_admin) === 1 && cacheFresh
+    const state = rgBlocked(s.userId,row.chat_id) ? {status:'blocked',connected:false} : Number(row.active) === 1 && Number(row.is_channel) === 1 && Number(row.bot_is_admin) === 1 && cacheFresh
       ? { status: 'connected', connected: true, title: row.title, link: row.link }
       : await inspectChannelBinding(row.chat_id, s.userId, row.link);
     channels.push({
@@ -1495,6 +1550,7 @@ app.get('/api/channels/connection-status', async (req, res) => {
   let state = 'waiting_bot';
   if (channels.some(x => x.status === 'not_channel')) state = 'not_channel';
   if (channels.some(x => x.status === 'added_not_admin')) state = 'added_not_admin';
+  if (channels.some(x => x.status === 'blocked')) state = 'blocked';
   if (channels.some(x => x.status === 'connected')) state = 'connected';
   if (!channels.length) state = 'waiting_bot';
   res.setHeader('Cache-Control', 'no-store');
@@ -1553,7 +1609,7 @@ app.get('/api/admin/summary', (req, res) => {
 });
 
 app.get('/api/admin/reports', (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  const actor=requireRight(req,res,'reports');if(!actor)return;
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
   const offset = Math.max(0, Math.min(1_000_000, Number(req.query.offset) || 0));
   const rows = db.prepare(`SELECT r.id,r.giveaway_id,r.user_id,r.reason_code,r.reason_text,r.status,r.created_at,
@@ -1572,18 +1628,20 @@ app.get('/api/admin/reports', (req, res) => {
 });
 
 app.post('/api/admin/reports/:id/close', (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  const actor=requireRight(req,res,'reports');if(!actor)return;
   const id = Number(req.params.id);
   const row = db.prepare('SELECT id,giveaway_id,user_id,reason_text,status FROM giveaway_reports WHERE id=?').get(id);
   if (!row) return res.status(404).json({ error: 'Жалоба не найдена' });
   if (String(row.status) === 'closed') return res.json({ success: true, already_closed: true });
-  db.prepare("UPDATE giveaway_reports SET status='closed' WHERE id=?").run(id);
-  try { recordGiveawayEvent(row.giveaway_id, 'report_closed', ADMIN_ID, { report_id: id, user_id: row.user_id, reason_text: row.reason_text }); } catch {}
+  db.transaction(()=>{
+    const r=db.prepare("UPDATE giveaway_reports SET status='closed' WHERE id=? AND status<>'closed'").run(id);
+    if(r.changes){recordGiveawayEvent(row.giveaway_id,'report_closed',actor.userId,{report_id:id,user_id:row.user_id,reason_text:row.reason_text});moderators.audit(actor.userId,String(id),'report_close');}
+  }).immediate();
   res.json({ success: true });
 });
 
 app.get('/api/admin/feedback', (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  const actor=requireRight(req,res,'support');if(!actor)return;
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
   const offset = Math.max(0, Math.min(1_000_000, Number(req.query.offset) || 0));
   const rows = db.prepare(`SELECT f.id,f.user_id,f.category,f.message,f.status,f.admin_reply,f.created_at,f.answered_at,
@@ -1601,24 +1659,29 @@ app.get('/api/admin/feedback', (req, res) => {
 });
 
 app.post('/api/admin/feedback/:id/reply', (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  const actor=requireRight(req,res,'support');if(!actor)return;
   const id = Number(req.params.id);
   const row = db.prepare('SELECT id,user_id,status FROM feedback_messages WHERE id=?').get(id);
   if (!row) return res.status(404).json({ error: 'Обращение не найдено' });
   const reply = String(req.body?.reply || '').trim();
   if (!reply) return res.status(400).json({ error: 'Введите ответ' });
   if (reply.length > 2000) return res.status(400).json({ error: 'Ответ слишком длинный' });
-  db.prepare("UPDATE feedback_messages SET admin_reply=?,status='answered',answered_at=datetime('now') WHERE id=?").run(reply, id);
-  enqueueNotification('feedback:' + id + ':reply:' + Date.now(), row.user_id, '💬 ОТВЕТ RandGoRus\n\n' + cleanForMessage(reply, 1800), 'plain');
+  if(row.status==='closed')return res.status(409).json({error:'Обращение уже закрыто'});
+  db.transaction(()=>{
+    db.prepare("UPDATE feedback_messages SET admin_reply=?,status='answered',answered_at=datetime('now') WHERE id=? AND status<>'closed'").run(reply,id);
+    enqueueNotification('feedback:'+id+':reply:'+Date.now(),row.user_id,'💬 ОТВЕТ RandGoRus\n\n'+cleanForMessage(reply,1800),'plain');
+    moderators.audit(actor.userId,String(id),'feedback_reply');
+  }).immediate();
   res.json({ success: true });
 });
 
 app.post('/api/admin/feedback/:id/close', (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  const actor=requireRight(req,res,'support');if(!actor)return;
   const id = Number(req.params.id);
   const row = db.prepare('SELECT id,status FROM feedback_messages WHERE id=?').get(id);
   if (!row) return res.status(404).json({ error: 'Обращение не найдено' });
-  db.prepare("UPDATE feedback_messages SET status='closed' WHERE id=?").run(id);
+  if(row.status==='closed')return res.json({success:true,already_closed:true});
+  db.transaction(()=>{const r=db.prepare("UPDATE feedback_messages SET status='closed' WHERE id=? AND status<>'closed'").run(id);if(r.changes)moderators.audit(actor.userId,String(id),'feedback_close');}).immediate();
   res.json({ success: true });
 });
 
@@ -1655,6 +1718,7 @@ app.get('/api/admin/system-health', async (req, res) => {
       if (!latestBackupAt || mtime > latestBackupAt) latestBackupAt = mtime;
     }
   } catch {}
+  try{const b=JSON.parse(fs.readFileSync(BACKUP_STATUS_FILE,'utf8'));const t=Date.parse(b.latest);if(b.restore_verified===true&&Number.isFinite(t))latestBackupAt=t;}catch{}
   let quickCheck = 'unknown';
   try { quickCheck = String(db.pragma('quick_check', { simple: true }) || 'unknown'); } catch { quickCheck = 'error'; }
   const pendingOutbox = Number(db.prepare("SELECT COUNT(*) count FROM notification_outbox WHERE status IN ('pending','sending')").get()?.count || 0);
@@ -1673,20 +1737,24 @@ app.get('/api/admin/system-health', async (req, res) => {
     latest_backup_at: latestBackupAt ? new Date(latestBackupAt).toISOString() : null,
     latest_backup_age_sec: latestBackupAt ? Math.max(0, Math.floor((Date.now() - latestBackupAt) / 1000)) : null,
     notifications_pending: pendingOutbox,
-    notifications_failed: failedOutbox
+    notifications_failed: failedOutbox,
+    notification_health:notificationQueue.stats(),
+    max_api:maxProbeStatus()
   });
 });
 
 app.get('/api/admin/giveaways', (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  const actor=requireRight(req,res,'approve','reject','unpublish','delete_empty');if(!actor)return;
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 40));
   const offset = Math.max(0, Math.min(1_000_000, Number(req.query.offset) || 0));
-  const status = String(req.query.status || '').trim();
+  const wanted=String(req.query.status||'pending').trim();
+  const status=isAdminSession(actor)?String(req.query.status||'').trim():wanted;
+  if(!isAdminSession(actor)&&!((status==='pending'&&(moderators.has(actor.userId,'approve')||moderators.has(actor.userId,'reject')||moderators.has(actor.userId,'delete_empty')))||(status==='rejected'&&moderators.has(actor.userId,'delete_empty'))||(['active','suspended'].includes(status)&&moderators.has(actor.userId,'unpublish'))))return res.status(403).json({error:'Недостаточно полномочий'});
   const allowedStatuses = new Set(['pending','active','suspended','rejected','finished','completed']);
   if (status && !allowedStatuses.has(status)) return res.status(400).json({ error: 'Недопустимый статус' });
   const where = status ? 'WHERE g.status=?' : '';
   const params = status ? [status, limit + 1, offset] : [limit + 1, offset];
-  const rows = db.prepare(`SELECT g.id,g.title,g.prize,g.status,g.image_url,g.organizer_id,g.suspended_reason,g.end_date,g.end_time,g.timezone_offset,g.winner_mode,g.delivery_type,g.channel_url,g.created_at,u.first_name organizer_name,u.max_profile_url organizer_profile_url,(SELECT COUNT(*) FROM giveaway_participants p WHERE p.giveaway_id=g.id) participants FROM giveaways g LEFT JOIN users u ON u.max_user_id=g.organizer_id ${where} ORDER BY CASE WHEN g.status='pending' THEN 0 ELSE 1 END,g.created_at DESC,g.id DESC LIMIT ? OFFSET ?`).all(...params);
+  const rows = db.prepare(`SELECT g.id,g.title,g.prize,g.description,g.winners_count,g.status,g.image_url,g.organizer_id,g.suspended_reason,g.end_date,g.end_time,g.timezone_offset,g.winner_mode,g.delivery_type,g.channel_url,g.created_at,u.first_name organizer_name,u.max_profile_url organizer_profile_url,(SELECT COUNT(*) FROM giveaway_participants p WHERE p.giveaway_id=g.id) participants FROM giveaways g LEFT JOIN users u ON u.max_user_id=g.organizer_id ${where} ORDER BY CASE WHEN g.status='pending' THEN 0 ELSE 1 END,g.created_at DESC,g.id DESC LIMIT ? OFFSET ?`).all(...params);
   const hasMore = rows.length > limit;
   const page = rows.slice(0, limit);
   for (const row of page) row.ended = String(row.status) === 'active' && giveawayExpired(row);
@@ -1697,38 +1765,43 @@ app.get('/api/admin/giveaways', (req, res) => {
 });
 
 app.post('/api/admin/giveaways/:id/status', async (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  const requested=String(req.body?.status||'');
+  const actor=requested==='active'?requireRight(req,res,'approve'):requested==='rejected'?requireRight(req,res,'reject','unpublish'):requireAdmin(req,res);if(!actor)return;
   const id = Number(req.params.id), status = String(req.body?.status || '');
   if (!['active', 'rejected', 'completed'].includes(status)) return res.status(400).json({ error: 'Недопустимый статус' });
   const g = db.prepare('SELECT * FROM giveaways WHERE id=?').get(id);
   if (!g) return res.status(404).json({ error: 'Розыгрыш не найден' });
+  if(!isAdminSession(actor)&&!((requested==='active'&&g.status==='pending'&&moderators.has(actor.userId,'approve'))||(requested==='rejected'&&((g.status==='pending'&&moderators.has(actor.userId,'reject'))||(['active','suspended'].includes(g.status)&&moderators.has(actor.userId,'unpublish'))))))return res.status(403).json({error:'Недостаточно полномочий для этого статуса'});
   if (status === 'active') {
-    if (!['pending','rejected'].includes(String(g.status))) return res.status(409).json({ error: 'Этот конкурс нельзя активировать из текущего статуса' });
-    if (!publicReadyGiveaway(g)) return res.status(409).json({ error: 'Конкурс заполнен не полностью. Проверьте название, приз, условия, дату, время, канал, способ получения и настройки победителей' });
+    if (!['pending','rejected'].includes(String(g.status))) return res.status(409).json({ error: 'Этот розыгрыш нельзя активировать из текущего статуса' });
+    if (!publicReadyGiveaway(g)) return res.status(409).json({ error: 'Розыгрыш заполнен не полностью. Проверьте название, приз, условия, дату, время, канал, способ получения и настройки победителей' });
     const endMs = parseLocalEnd(g.end_date, g.end_time, MSK_OFFSET_MINUTES);
     if (!Number.isFinite(endMs) || endMs <= Date.now() + 60 * 1000) return res.status(409).json({ error: 'Перед публикацией укажите будущую дату и время окончания' });
     if (!g.channel_chat_id || !(await verifyChannelBinding(g.channel_chat_id, g.organizer_id, g.channel_url))) return res.status(409).json({ error: 'Обязательный канал не подтверждён: проверьте канал, владельца и права бота' });
+    if(!isAdminSession(actor)&&!moderators.has(actor.userId,'approve'))return res.status(403).json({error:'Право отозвано'});
     const participantCount = Number(db.prepare('SELECT COUNT(*) count FROM giveaway_participants WHERE giveaway_id=?').get(id)?.count || 0);
     const proof = commitmentForActivation({ secret: g.draw_seed_secret, commitment: g.draw_seed_commitment, protocolVersion: g.draw_protocol_version, participantCount });
     const committedAt = proof.created ? new Date().toISOString() : (g.draw_seed_committed_at || null);
     const activateTx = db.transaction(() => {
+      if(!isAdminSession(actor)&&(!moderators.has(actor.userId,'approve')||db.prepare('SELECT status FROM giveaways WHERE id=?').get(id)?.status!=='pending'))return {changes:0};
       if (String(g.status) === 'rejected' && proof.created) {
         db.prepare("UPDATE giveaways SET status='pending' WHERE id=? AND status='rejected'").run(id);
       }
       return db.prepare("UPDATE giveaways SET status='active',manual_draw_notified_at=NULL,suspended_reason='',suspended_at=NULL,draw_seed_secret=?,draw_seed_commitment=?,draw_seed_committed_at=?,draw_protocol_version=? WHERE id=? AND status IN ('pending','rejected')").run(proof.secret, proof.commitment, committedAt, proof.protocolVersion, id);
     });
-    const activated = activateTx.immediate();
-    if (!activated.changes) return res.status(409).json({ error: 'Статус конкурса уже изменился. Обновите список и повторите' });
-    recordGiveawayEvent(id, g.status === 'rejected' ? 'republished' : 'approved', ADMIN_ID, { from: g.status, to: 'active', source: 'web_admin', draw_protocol_version: proof.protocolVersion, draw_commitment: proof.commitment || null, committed_at: committedAt });
-    if (g.organizer_id) enqueueNotification(`giveaway:${id}:approved:${Date.now()}`, g.organizer_id, `✅ Ваш конкурс «${String(g.title || '').replace(/[<>]/g, '')}» одобрен и опубликован.`, 'plain');
-    recordGiveawayMetric(id, 'approved', ADMIN_ID);
+    let activated;
+    try { activated=activateTx.immediate(); } catch(e) { if(String(e.message).includes('RG_BLOCKED'))return res.status(409).json({error:'Организатор или канал ограничен администратором'});if(String(e.message).includes('bonus_publish_invalid'))return res.status(409).json({error:'Срок акции уже начался или протокол бонусов не подготовлен'});throw e; }
+    if (!activated.changes) return res.status(409).json({ error: 'Статус розыгрыша уже изменился. Обновите список и повторите' });
+    recordGiveawayEvent(id, g.status === 'rejected' ? 'republished' : 'approved', actor.userId, { from: g.status, to: 'active', source: 'web_admin', draw_protocol_version: proof.protocolVersion, draw_commitment: proof.commitment || null, committed_at: committedAt });
+    if (g.organizer_id) enqueueNotification(`giveaway:${id}:approved:${Date.now()}`, g.organizer_id, `✅ Ваш розыгрыш «${String(g.title || '').replace(/[<>]/g, '')}» одобрен и опубликован.`, 'plain');
+    recordGiveawayMetric(id, 'approved', actor.userId);
     let main_channel_publish = null;
     try { main_channel_publish = await publishGiveawayToMainChannelWeb(id); } catch (e) { main_channel_publish = { ok: false, message: 'Ошибка автопубликации в канал' }; console.error('web main channel publish:', e); }
     return res.json({ success: true, status: 'active', main_channel_publish });
   }
   if (status === 'completed') {
-    if (g.status !== 'active') return res.status(409).json({ error: 'Завершить и разыграть можно только активный конкурс' });
-    if (!giveawayExpired(g)) return res.status(409).json({ error: 'Жеребьёвку можно провести только после установленного времени окончания конкурса' });
+    if (g.status !== 'active') return res.status(409).json({ error: 'Завершить и разыграть можно только активный розыгрыш' });
+    if (!giveawayExpired(g)) return res.status(409).json({ error: 'Жеребьёвку можно провести только после установленного времени окончания розыгрыша' });
     try {
       const result = await drawGiveaway(id, 'admin_web');
       return res.json({ success: true, status: 'finished', winners: result.winners || [], eligible_participants: result.eligibleParticipantsCount ?? null, ineligible_participants: result.ineligibleParticipantsCount ?? null });
@@ -1739,15 +1812,15 @@ app.post('/api/admin/giveaways/:id/status', async (req, res) => {
       return res.status(500).json({ error: message });
     }
   }
-  if (['finished','completed'].includes(String(g.status))) return res.status(409).json({ error: 'Завершённый конкурс отклонить нельзя' });
-  if (String(g.status) === 'rejected') return res.status(409).json({ error: 'Конкурс уже отклонён' });
-  if (!['pending','active','suspended'].includes(String(g.status))) return res.status(409).json({ error: 'Этот конкурс нельзя отклонить из текущего статуса' });
+  if (['finished','completed'].includes(String(g.status))) return res.status(409).json({ error: 'Завершённый розыгрыш отклонить нельзя' });
+  if (String(g.status) === 'rejected') return res.status(409).json({ error: 'Розыгрыш уже отклонён' });
+  if (!['pending','active','suspended'].includes(String(g.status))) return res.status(409).json({ error: 'Этот розыгрыш нельзя отклонить из текущего статуса' });
   const reason = cleanForMessage(req.body?.reason || req.body?.rejection_reason || 'Причина не указана', 500);
   const rejected = db.prepare("UPDATE giveaways SET status='rejected',suspended_reason='',suspended_at=NULL,rejection_reason=? WHERE id=? AND status=?").run(reason, id, g.status);
-  if (!rejected.changes) return res.status(409).json({ error: 'Статус конкурса уже изменился. Обновите список и повторите' });
-  recordGiveawayEvent(id, g.status === 'pending' ? 'rejected' : 'removed_from_publication', ADMIN_ID, { from: g.status, to: 'rejected', source: 'web_admin', reason });
-  recordGiveawayMetric(id, 'rejected', ADMIN_ID);
-  if (g.organizer_id) enqueueNotification(`giveaway:${id}:rejected:${Date.now()}`, g.organizer_id, g.status === 'active' || g.status === 'suspended' ? `⚠️ Ваш конкурс «${String(g.title || '').replace(/[<>]/g, '')}» снят с публикации модератором. Причина: ${reason}. История участия сохранена.` : `❌ Ваш конкурс «${String(g.title || '').replace(/[<>]/g, '')}» отклонён модератором. Причина: ${reason}.`, 'plain');
+  if (!rejected.changes) return res.status(409).json({ error: 'Статус розыгрыша уже изменился. Обновите список и повторите' });
+  recordGiveawayEvent(id, g.status === 'pending' ? 'rejected' : 'removed_from_publication', actor.userId, { from: g.status, to: 'rejected', source: 'web_admin', reason });
+  recordGiveawayMetric(id, 'rejected', actor.userId);
+  if (g.organizer_id) enqueueNotification(`giveaway:${id}:rejected:${Date.now()}`, g.organizer_id, g.status === 'active' || g.status === 'suspended' ? `⚠️ Ваш розыгрыш «${String(g.title || '').replace(/[<>]/g, '')}» снят с публикации модератором. Причина: ${reason}. История участия сохранена.` : `❌ Ваш розыгрыш «${String(g.title || '').replace(/[<>]/g, '')}» отклонён модератором. Причина: ${reason}.`, 'plain');
   res.json({ success: true, status: 'rejected' });
 });
 
@@ -1755,9 +1828,9 @@ app.put('/api/admin/giveaways/:id', async (req, res) => {
   if (!requireAdmin(req, res)) return;
   const id = Number(req.params.id), b = req.body || {}, g = db.prepare('SELECT * FROM giveaways WHERE id=?').get(id);
   if (!g) return res.status(404).json({ error: 'Розыгрыш не найден' });
-  if (['finished','completed'].includes(String(g.status))) return res.status(409).json({ error: 'Завершённый конкурс редактировать нельзя' });
+  if (['finished','completed'].includes(String(g.status))) return res.status(409).json({ error: 'Завершённый розыгрыш редактировать нельзя' });
   const participantCount = Number(db.prepare('SELECT COUNT(*) count FROM giveaway_participants WHERE giveaway_id=?').get(g.id)?.count || 0);
-  if (participantCount > 0) return res.status(409).json({ error: 'После появления первого участника условия конкурса изменять нельзя' });
+  if (participantCount > 0) return res.status(409).json({ error: 'После появления первого участника условия розыгрыша изменять нельзя' });
   const title = String(b.title ?? g.title).trim();
   const prize = String(b.prize ?? g.prize).trim();
   const description = String(b.description ?? g.description).trim();
@@ -1801,35 +1874,39 @@ app.put('/api/admin/giveaways/:id', async (req, res) => {
   const committed = commitAdminEdit.immediate();
   if (!committed.ok) {
     if (committed.reason === 'missing') return res.status(404).json({ error: 'Розыгрыш не найден' });
-    if (committed.reason === 'participants') return res.status(409).json({ error: 'После появления первого участника условия конкурса изменять нельзя' });
-    return res.status(409).json({ error: 'Конкурс уже изменён или завершён. Обновите данные и повторите' });
+    if (committed.reason === 'participants') return res.status(409).json({ error: 'После появления первого участника условия розыгрыша изменять нельзя' });
+    return res.status(409).json({ error: 'Розыгрыш уже изменён или завершён. Обновите данные и повторите' });
   }
   recordGiveawayEvent(id, 'edited_by_admin', ADMIN_ID, { changed_fields: changedFields, source: 'web_admin', resulting_status: committed.status, remoderation: committed.remoderation, draw_commitment_reset: true });
   res.json({ success: true, status: committed.status, remoderation: committed.remoderation });
 });
 
 app.delete('/api/admin/giveaways/:id', (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  const actor=requireRight(req,res,'delete_empty');if(!actor)return;
   const id = Number(req.params.id);
   const tx = db.transaction(() => {
     const existing = db.prepare('SELECT id,image_path,status,organizer_id FROM giveaways WHERE id=?').get(id);
     if (!existing) return { ok: false, reason: 'missing' };
+    if(!isAdminSession(actor)&&!['pending','rejected'].includes(existing.status))return {ok:false,reason:'forbidden'};
+    if(['finished','completed'].includes(existing.status))return {ok:false,reason:'history'};
     const participants = Number(db.prepare('SELECT COUNT(*) count FROM giveaway_participants WHERE giveaway_id=?').get(id)?.count || 0);
     const winners = Number(db.prepare('SELECT COUNT(*) count FROM giveaway_winners WHERE giveaway_id=?').get(id)?.count || 0);
     const draws = Number(db.prepare('SELECT COUNT(*) count FROM giveaway_draws WHERE giveaway_id=?').get(id)?.count || 0);
     if (participants > 0 || winners > 0 || draws > 0) return { ok: false, reason: 'history' };
-    recordGiveawayEvent(id, 'deleted', ADMIN_ID, { source: 'web_admin', previous_status: String(existing.status || ''), organizer_id: String(existing.organizer_id || '') });
+    recordGiveawayEvent(id, 'deleted', actor.userId, { source: 'web_admin', previous_status: String(existing.status || ''), organizer_id: String(existing.organizer_id || '') });
     db.prepare('DELETE FROM chat_messages WHERE giveaway_id=?').run(id);
     db.prepare('DELETE FROM giveaway_winners WHERE giveaway_id=?').run(id);
     db.prepare('DELETE FROM giveaway_participants WHERE giveaway_id=?').run(id);
     db.prepare('DELETE FROM giveaway_draws WHERE giveaway_id=?').run(id);
     db.prepare('DELETE FROM giveaways WHERE id=?').run(id);
+    moderators.audit(actor.userId,String(id),'giveaway_delete');
     return { ok: true, imagePath: String(existing.image_path || '') };
   });
   const deleted = tx.immediate();
   if (!deleted.ok) {
+    if(deleted.reason==='forbidden')return res.status(403).json({error:'Можно удалять только новые или отклонённые заявки без истории'});
     if (deleted.reason === 'missing') return res.status(404).json({ error: 'Розыгрыш не найден' });
-    return res.status(409).json({ error: 'Конкурс с историей участия удалять нельзя. Снимите его с публикации — участники и протокол останутся сохранены' });
+    return res.status(409).json({ error: 'Розыгрыш с историей участия удалять нельзя. Снимите его с публикации — участники и протокол останутся сохранены' });
   }
   if (deleted.imagePath) removePrizeImage(deleted.imagePath);
   res.json({ success: true });
@@ -1838,7 +1915,7 @@ app.delete('/api/admin/giveaways/:id', (req, res) => {
 app.get('/api/admin/giveaways/:id/events', (req, res) => {
   if (!requireAdmin(req, res)) return;
   const id = Number(req.params.id);
-  if (!db.prepare('SELECT id FROM giveaways WHERE id=?').get(id) && !db.prepare('SELECT 1 FROM giveaway_events WHERE giveaway_id=? LIMIT 1').get(id)) return res.status(404).json({ error: 'История конкурса не найдена' });
+  if (!db.prepare('SELECT id FROM giveaways WHERE id=?').get(id) && !db.prepare('SELECT 1 FROM giveaway_events WHERE giveaway_id=? LIMIT 1').get(id)) return res.status(404).json({ error: 'История розыгрыша не найдена' });
   const rows = db.prepare('SELECT id,event_type,actor_id,details_json,created_at FROM giveaway_events WHERE giveaway_id=? ORDER BY id DESC LIMIT 200').all(id).map(row => {
     let details = {};
     try { details = JSON.parse(row.details_json || '{}'); } catch {}
@@ -1850,21 +1927,45 @@ app.get('/api/admin/giveaways/:id/events', (req, res) => {
 app.get('/api/admin/notifications', (req, res) => {
   if (!requireAdmin(req, res)) return;
   const status = String(req.query.status || 'failed');
-  if (!['failed','pending','sending','sent'].includes(status)) return res.status(400).json({ error: 'Недопустимый статус' });
+  if (!['failed','pending','sending','sent','uncertain','dismissed'].includes(status)) return res.status(400).json({ error: 'Недопустимый статус' });
   const rows = db.prepare('SELECT id,event_key,user_id,status,attempts,next_attempt_at,last_error,created_at,sent_at FROM notification_outbox WHERE status=? ORDER BY id DESC LIMIT 100').all(status);
   res.json(rows);
 });
 
-app.post('/api/admin/notifications/:id/retry', (req, res) => {
-  if (!requireAdmin(req, res)) return;
-  const id = Number(req.params.id);
-  const updated = db.prepare("UPDATE notification_outbox SET status='pending',next_attempt_at=0,last_error='' WHERE id=? AND status IN ('failed','pending','sending')").run(id);
-  if (!updated.changes) return res.status(404).json({ error: 'Уведомление не найдено или уже отправлено' });
-  res.json({ success: true });
+app.post('/api/admin/notifications/:id/retry',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'Некорректный ID'});
+ const ok=db.transaction(()=>{const ok=notificationQueue.retry(id,a.userId);if(ok)moderators.audit(a.userId,String(id),'notification_retry');return ok;}).immediate();
+ if(!ok)return res.status(409).json({error:'Повтор разрешён только после подтверждённого отказа и до лимита попыток'});
+ res.json({success:true});
+});
+app.post('/api/admin/notifications/:id/dismiss',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ if(req.body?.confirmed!==true)return res.status(400).json({error:'Подтвердите закрытие неопределённой отправки'});
+ const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'Некорректный ID'});
+ const ok=db.transaction(()=>{const ok=notificationQueue.resolve(id,a.userId);if(ok)moderators.audit(a.userId,String(id),'notification_dismiss');return ok;}).immediate();
+ if(!ok)return res.status(409).json({error:'Нет неопределённой отправки'});res.json({success:true});
+});
+app.get('/api/admin/analytics',(req,res)=>{
+ if(!requireAdmin(req,res))return;
+ const days=Number(req.query.days||30);if(![7,30,90].includes(days))return res.status(400).json({error:'Выберите 7, 30 или 90 дней'});
+ const now=new Date(Date.now()+10800000);const start=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()-days+1)-10800000;
+ const end=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()+1)-10800000;
+ const aggregate=(a,b)=>db.prepare("SELECT COUNT(CASE WHEN event_type='view' THEN 1 END) views,COUNT(DISTINCT CASE WHEN event_type='view' AND user_id<>'' THEN user_id END) unique_viewers,COUNT(CASE WHEN event_type='join_click' THEN 1 END) join_clicks,COUNT(CASE WHEN event_type='join' THEN 1 END) recorded_joins FROM giveaway_metrics WHERE unixepoch(created_at)*1000>=? AND unixepoch(created_at)*1000<?").get(a,b);
+ const current=aggregate(start,end),previous=aggregate(start-days*86400000,start);
+ const actualJoins=db.prepare('SELECT COUNT(*) n FROM giveaway_participants WHERE unixepoch(created_at)*1000>=? AND unixepoch(created_at)*1000<?').get(start,end).n;
+ const daily=db.prepare("SELECT date(created_at,'+3 hours') day,COUNT(CASE WHEN event_type='view' THEN 1 END) views,COUNT(CASE WHEN event_type='join_click' THEN 1 END) join_clicks FROM giveaway_metrics WHERE unixepoch(created_at)*1000>=? AND unixepoch(created_at)*1000<? GROUP BY day ORDER BY day").all(start,end);
+ const joinsByDay=db.prepare("SELECT date(created_at,'+3 hours') day,COUNT(*) joins FROM giveaway_participants WHERE unixepoch(created_at)*1000>=? AND unixepoch(created_at)*1000<? GROUP BY day").all(start,end);
+ const rows=Array.from({length:days},(_,n)=>{const day=new Date(start+n*86400000+10800000).toISOString().slice(0,10);return {day,views:daily.find(r=>r.day===day)?.views||0,join_clicks:daily.find(r=>r.day===day)?.join_clicks||0,joins:joinsByDay.find(r=>r.day===day)?.joins||0};});
+ res.setHeader('Cache-Control','no-store');res.json({days,current,previous,actual_joins:actualJoins,daily:rows,timezone:'Europe/Moscow',current_day_partial:true});
+});
+app.get('/api/admin/notification-health',(req,res)=>{
+ if(!requireAdmin(req,res))return;res.setHeader('Cache-Control','no-store');res.json(notificationQueue.stats());
 });
 
+
 app.get('/api/admin/users', (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  const actor=requireRight(req,res,'users_view');if(!actor)return;
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
   const offset = Math.max(0, Math.min(1_000_000, Number(req.query.offset) || 0));
   const rows = db.prepare(`SELECT u.max_user_id,u.first_name,u.max_profile_url,(SELECT COUNT(*) FROM giveaway_participants p WHERE p.user_id=u.max_user_id) participations,(SELECT COUNT(*) FROM giveaway_winners w WHERE w.user_id=u.max_user_id) wins,(SELECT COUNT(*) FROM giveaways g WHERE g.organizer_id=u.max_user_id) giveaways FROM users u ORDER BY u.rowid DESC LIMIT ? OFFSET ?`).all(limit + 1, offset);
@@ -1877,7 +1978,7 @@ app.get('/api/admin/users', (req, res) => {
 });
 
 app.get('/api/admin/users/:userId', (req, res) => {
-  if (!requireAdmin(req, res)) return;
+  const actor=requireRight(req,res,'users_view');if(!actor)return;
   const id = String(req.params.userId || '');
   const user = db.prepare('SELECT max_user_id,first_name,max_profile_url FROM users WHERE max_user_id=?').get(id);
   if (!user) return res.status(404).json({ error: 'Пользователь не найден' });
@@ -1958,7 +2059,7 @@ function resolveChatThread(giveawayId, session, requestedThreadUserId = '') {
 }
 
 function rejectChatAccess(res, access) {
-  if (access?.missing) return res.status(404).json({ error: 'Конкурс не найден' });
+  if (access?.missing) return res.status(404).json({ error: 'Розыгрыш не найден' });
   if (access?.needsThread) return res.status(400).json({ error: 'Выберите конкретного участника для приватной переписки' });
   if (access?.invalidThread) return res.status(404).json({ error: 'Диалог с этим участником не найден' });
   return res.status(403).json({ error: 'Нет доступа к этой приватной переписке' });
@@ -1993,7 +2094,7 @@ app.post('/api/chat/:giveawayId/messages', (req, res) => {
   const messageId = Number(r.lastInsertRowid);
   const peerId = String(s.userId) === String(access.giveaway.organizer_id || '') ? access.threadUserId : String(access.giveaway.organizer_id || '');
   if (peerId && /^\d+$/.test(peerId)) {
-    enqueueNotification(`chat:${giveawayId}:${messageId}:${peerId}`, peerId, `💬 НОВОЕ СООБЩЕНИЕ\n\n🎁 ${String(access.giveaway.title || 'Конкурс').replace(/[<>]/g,'')}\n${message.slice(0,500).replace(/[<>]/g,'')}`, 'plain');
+    enqueueNotification(`chat:${giveawayId}:${messageId}:${peerId}`, peerId, `💬 НОВОЕ СООБЩЕНИЕ\n\n🎁 ${String(access.giveaway.title || 'Розыгрыш').replace(/[<>]/g,'')}\n${message.slice(0,500).replace(/[<>]/g,'')}`, 'plain');
   }
   res.json(db.prepare('SELECT id,giveaway_id,thread_user_id,sender_id,sender_name,message,created_at FROM chat_messages WHERE id=?').get(messageId));
 });
@@ -2080,12 +2181,285 @@ app.get('/api/chat/:giveawayId/stream', (req, res) => {
 });
 
 app.use((err, req, res, next) => {
+  if(String(err?.message||'').includes('bonus_terms_locked'))return res.status(409).json({error:'Условия утверждённой акции защищены от изменения'});
   if (err?.type === 'entity.too.large' || err?.status === 413) return res.status(413).json({ error: 'Данные слишком большие. Уменьшите фотографию и повторите' });
   console.error('Web error:', err);
   res.status(500).json({ error: 'Внутренняя ошибка сервера' });
 });
 
-const server = app.listen(8080, '127.0.0.1', () => console.log('RandGoRus web server: http://127.0.0.1:8080'));
+// Advertising inventory and explicitly enabled home placements; no payment execution.
+db.exec(`CREATE TABLE IF NOT EXISTS rg_ad_placements (
+ id INTEGER PRIMARY KEY, title TEXT NOT NULL, placement TEXT NOT NULL,
+ price_kopecks INTEGER NOT NULL CHECK(price_kopecks>=0), starts_at TEXT NOT NULL,
+ ends_at TEXT NOT NULL, region TEXT NOT NULL DEFAULT '', target_url TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','archived')),
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`);
+const ads=createAds(db);
+app.get('/api/admin/advertising', (req,res)=>{
+ if(!requireAdmin(req,res))return;
+ res.json(db.prepare(`SELECT p.*,COALESCE(c.enabled,0) enabled,c.advertiser,c.erid,CASE WHEN c.ad_id IS NULL THEN 0 ELSE 1 END has_image,COALESCE((SELECT SUM(views) FROM rg_ad_daily d WHERE d.ad_id=p.id),0) views,COALESCE((SELECT SUM(clicks) FROM rg_ad_daily d WHERE d.ad_id=p.id),0) clicks FROM rg_ad_placements p LEFT JOIN rg_ad_creatives c ON c.ad_id=p.id ORDER BY p.id DESC LIMIT 200`).all());
+});
+app.post('/api/admin/advertising',(req,res)=>{
+ if(!requireAdmin(req,res))return;
+ const b=req.body||{},title=String(b.title||'').trim(),placement=String(b.placement||'');
+ const price=Number(b.price_kopecks),start=String(b.starts_at||''),end=String(b.ends_at||'');
+ const region=String(b.region||'').trim(),url=String(b.target_url||'').trim();
+ const date=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+ if(!title||title.length>200||!['home','catalog','promotion','max','vk','site'].includes(placement)||!Number.isSafeInteger(price)||price<0||price>10000000000||!date(start)||!date(end)||end<start||region.length>100||url.length>500)return res.status(400).json({error:'Проверьте параметры размещения'});
+ if(url){try{const u=new URL(url);if(u.protocol!=='https:'||u.username||u.password)throw Error();}catch{return res.status(400).json({error:'Укажите корректную HTTPS-ссылку'});}}
+ const r=db.prepare('INSERT INTO rg_ad_placements(title,placement,price_kopecks,starts_at,ends_at,region,target_url) VALUES(?,?,?,?,?,?,?)').run(title,placement,price,start,end,region,url);
+ res.status(201).json({id:Number(r.lastInsertRowid),status:'draft'});
+});
+app.post('/api/admin/advertising/:id/archive',(req,res)=>{
+ if(!requireAdmin(req,res))return;
+ const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'Некорректный ID'});
+ const r=db.prepare("UPDATE rg_ad_placements SET status='archived' WHERE id=? AND status='draft'").run(id);
+ if(!r.changes)return res.status(409).json({error:'Черновик не найден или уже в архиве'});
+ res.json({success:true});
+});
+
+app.post('/api/admin/advertising/:id/creative',(req,res)=>{
+ const actor=requireAdmin(req,res);if(!actor)return;
+ const id=Number(req.params.id),row=db.prepare('SELECT * FROM rg_ad_placements WHERE id=?').get(id);
+ if(!row||row.status!=='draft')return res.status(404).json({error:'Размещение не найдено'});
+ const img=decodeDataImage(req.body?.image),advertiser=String(req.body?.advertiser||'').trim(),erid=String(req.body?.erid||'').trim();
+ if(!img||!advertiser||advertiser.length>200||erid.length>200||!/^[A-Za-z0-9_-]+$/.test(erid))return res.status(400).json({error:'Загрузите JPG, PNG или WebP до 2,5 МБ и укажите рекламодателя и ERID'});
+ db.transaction(()=>{db.prepare(`INSERT INTO rg_ad_creatives(ad_id,image,mime,advertiser,erid,enabled) VALUES(?,?,?,?,?,0) ON CONFLICT(ad_id) DO UPDATE SET image=excluded.image,mime=excluded.mime,advertiser=excluded.advertiser,erid=excluded.erid,enabled=0,updated_at=CURRENT_TIMESTAMP`).run(id,img.buffer,img.mime,advertiser,erid);moderators.audit(actor.userId,String(id),'ad_creative');}).immediate();
+ res.json({success:true,enabled:false});
+});
+app.post('/api/admin/advertising/:id/enabled',(req,res)=>{
+ const actor=requireAdmin(req,res);if(!actor)return;
+ const id=Number(req.params.id),enabled=req.body?.enabled;
+ if(typeof enabled!=='boolean')return res.status(400).json({error:'Укажите состояние'});
+ const r=ads.read(id);
+ if(!r||r.status!=='draft')return res.status(404).json({error:'Загрузите баннер в черновик'});
+ if(enabled&&(r.placement!=='home'||r.ends_at<ads.day()||!r.target_url||!r.advertiser||!r.erid))return res.status(409).json({error:'Для показа нужны главная страница, актуальные даты, ссылка, рекламодатель и ERID'});
+ db.transaction(()=>{db.prepare('UPDATE rg_ad_creatives SET enabled=?,updated_at=CURRENT_TIMESTAMP WHERE ad_id=?').run(enabled?1:0,id);moderators.audit(actor.userId,String(id),enabled?'ad_enable':'ad_disable');}).immediate();
+ res.json({success:true,enabled});
+});
+function adAudience(req,res){const user=requireUser(req,res);if(!user)return null;const region=db.prepare('SELECT region FROM users WHERE max_user_id=?').get(user.userId)?.region||'';const viewer=crypto.createHmac('sha256',MAX_TOKEN).update('ad:'+ads.day()+':'+user.userId).digest('hex');return {region,viewer};}
+app.get('/api/advertising/home',(req,res)=>{
+ const a=adAudience(req,res);if(!a)return;res.setHeader('Cache-Control','no-store');
+ if(maintenance.active('ads'))return res.json({ad:null});
+ const r=ads.pick(a.region);if(!r)return res.json({ad:null});
+ res.json({ad:{id:r.id,title:r.title,advertiser:r.advertiser,erid:r.erid,image:'data:'+r.mime+';base64,'+r.image.toString('base64')}});
+});
+app.post('/api/advertising/:id/view',(req,res)=>{
+ if(maintenance.active('ads'))return res.status(503).json({error:'Рекламные показы приостановлены'});
+ const a=adAudience(req,res);if(!a)return;const id=Number(req.params.id);
+ if(!ads.record(id,a.viewer,'view',a.region))return res.status(404).json({error:'Размещение недоступно'});res.json({success:true});
+});
+app.post('/api/advertising/:id/click',(req,res)=>{
+ if(maintenance.active('ads'))return res.status(503).json({error:'Рекламные показы приостановлены'});
+ const a=adAudience(req,res);if(!a)return;const id=Number(req.params.id),r=ads.read(id);
+ if(!r||!ads.record(id,a.viewer,'click',a.region))return res.status(404).json({error:'Размещение недоступно'});
+ res.json({url:r.target_url});
+});
+
+// Read-only owner directories; fixed queries, no arbitrary SQL.
+const ownerDirectoryQueries={
+ organizers:`SELECT u.max_user_id AS id,u.first_name AS name,(SELECT COUNT(*) FROM giveaways g WHERE g.organizer_id=u.max_user_id) AS giveaways,(SELECT COUNT(*) FROM channels c WHERE c.owner_user_id=u.max_user_id AND c.active=1) AS channels FROM users u WHERE EXISTS(SELECT 1 FROM giveaways g WHERE g.organizer_id=u.max_user_id) OR EXISTS(SELECT 1 FROM channels c WHERE c.owner_user_id=u.max_user_id) ORDER BY u.rowid DESC LIMIT ? OFFSET ?`,
+ channels:`SELECT chat_id AS id,title AS name,owner_user_id,active,bot_is_admin FROM channels ORDER BY updated_at DESC LIMIT ? OFFSET ?`,
+ winners:`SELECT w.id,w.winner_name AS name,w.user_id,w.giveaway_id,g.title AS giveaway,w.selected_at FROM giveaway_winners w LEFT JOIN giveaways g ON g.id=w.giveaway_id ORDER BY w.id DESC LIMIT ? OFFSET ?`,
+ history:`SELECT e.id,e.giveaway_id,g.title AS giveaway,e.event_type,e.actor_id,e.created_at FROM giveaway_events e LEFT JOIN giveaways g ON g.id=e.giveaway_id ORDER BY e.id DESC LIMIT ? OFFSET ?`
+};
+app.get('/api/admin/owner-directory/:kind',(req,res)=>{
+ if(!requireAdmin(req,res))return;
+ const kind=String(req.params.kind);if(!Object.hasOwn(ownerDirectoryQueries,kind))return res.status(404).json({error:'Раздел не найден'});
+ const offset=Math.min(1000000,Math.max(0,Math.trunc(Number(req.query.offset)||0)));
+ const rows=db.prepare(ownerDirectoryQueries[kind]).all(51,offset);
+ res.setHeader('Cache-Control','no-store');res.json({rows:rows.slice(0,50),hasMore:rows.length>50,nextOffset:offset+50});
+});
+
+db.exec(`CREATE TABLE IF NOT EXISTS rg_blocks (id INTEGER PRIMARY KEY, platform TEXT NOT NULL, kind TEXT NOT NULL, target_id TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, revoked_at TEXT, revoke_reason TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS rg_blocks_active ON rg_blocks(platform,kind,target_id) WHERE revoked_at IS NULL;
+CREATE TRIGGER IF NOT EXISTS rg_block_new_giveaway BEFORE INSERT ON giveaways WHEN EXISTS(SELECT 1 FROM rg_blocks WHERE platform='MAX' AND revoked_at IS NULL AND ((kind='organizer' AND target_id=CAST(NEW.organizer_id AS TEXT)) OR (kind='channel' AND target_id=CAST(NEW.channel_chat_id AS TEXT)))) BEGIN SELECT RAISE(ABORT,'RG_BLOCKED'); END;
+CREATE TRIGGER IF NOT EXISTS rg_block_publish BEFORE UPDATE OF status ON giveaways WHEN NEW.status='active' AND OLD.status IN ('pending','rejected') AND EXISTS(SELECT 1 FROM rg_blocks WHERE platform='MAX' AND revoked_at IS NULL AND ((kind='organizer' AND target_id=CAST(NEW.organizer_id AS TEXT)) OR (kind='channel' AND target_id=CAST(NEW.channel_chat_id AS TEXT)))) BEGIN SELECT RAISE(ABORT,'RG_BLOCKED'); END;
+CREATE TABLE IF NOT EXISTS rg_moderator_drafts (user_id TEXT PRIMARY KEY, permissions TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+`);
+app.get('/api/admin/blocks',(req,res)=>{if(!requireRight(req,res,'blocks_add','blocks_revoke'))return;res.json(db.prepare('SELECT * FROM rg_blocks ORDER BY id DESC LIMIT 200').all());});
+app.post('/api/admin/blocks',(req,res)=>{
+ const actor=requireRight(req,res,'blocks_add');if(!actor)return;
+ const b=req.body||{},kind=String(b.kind||''),id=String(b.target_id||'').trim(),reason=String(b.reason||'').trim();
+ if(!['organizer','channel'].includes(kind)||!(/^-?[1-9]\d{0,15}$/.test(id))||!Number.isSafeInteger(Number(id))||(kind==='organizer'&&Number(id)<1)||!reason||reason.length>500)return res.status(400).json({error:'Проверьте ID и причину'});
+ if(kind==='organizer'&&id===ADMIN_ID)return res.status(403).json({error:'Владельца нельзя заблокировать'});
+ if(!isAdminSession(actor)&&kind==='organizer'&&moderators.rights(id).length)return res.status(403).json({error:'Блокировка модератора доступна владельцу'});
+ if(db.prepare("SELECT 1 FROM rg_blocks WHERE platform='MAX' AND kind=? AND target_id=? AND revoked_at IS NULL").get(kind,id))return res.status(409).json({error:'Ограничение уже существует'});
+ db.transaction(()=>{const r=db.prepare("INSERT INTO rg_blocks(platform,kind,target_id,reason) VALUES('MAX',?,?,?)").run(kind,id,reason);moderators.audit(actor.userId,String(r.lastInsertRowid),'block_add',[],[kind,id]);}).immediate();res.status(201).json({success:true});
+});
+app.post('/api/admin/blocks/:id/revoke',(req,res)=>{
+ const actor=requireRight(req,res,'blocks_revoke');if(!actor)return;const reason=String(req.body?.reason||'').trim();if(!reason||reason.length>500)return res.status(400).json({error:'Укажите причину снятия'});
+ const r=db.transaction(()=>{const result=db.prepare("UPDATE rg_blocks SET revoked_at=CURRENT_TIMESTAMP,revoke_reason=? WHERE id=? AND revoked_at IS NULL").run(reason,Number(req.params.id));if(result.changes)moderators.audit(actor.userId,String(req.params.id),'block_revoke');return result;}).immediate();if(!r.changes)return res.status(404).json({error:'Ограничение не найдено'});res.json({success:true});
+});
+app.get('/api/admin/moderator-drafts',(req,res)=>{if(!requireAdmin(req,res))return;res.json(db.prepare('SELECT * FROM rg_moderator_drafts ORDER BY updated_at DESC LIMIT 200').all());});
+app.post('/api/admin/moderator-drafts',(req,res)=>{if(!requireAdmin(req,res))return;const id=String(req.body?.user_id||'').trim(),perms=req.body?.permissions;if(!/^[1-9]\d{0,15}$/.test(id)||!Number.isSafeInteger(Number(id))||id===ADMIN_ID||!Array.isArray(perms)||perms.some(x=>!['review','reports','support'].includes(x)))return res.status(400).json({error:'Некорректные данные'});db.prepare("INSERT INTO rg_moderator_drafts(user_id,permissions) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET permissions=excluded.permissions,updated_at=CURRENT_TIMESTAMP").run(id,JSON.stringify([...new Set(perms)]));res.json({success:true});});
+
+db.exec(`CREATE TABLE IF NOT EXISTS rg_owner_plans(id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('promotion','maintenance')), title TEXT NOT NULL, description TEXT NOT NULL, starts_at TEXT NOT NULL, ends_at TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, archived_at TEXT)`);
+app.get('/api/admin/owner-plans/:kind',(req,res)=>{if(!requireAdmin(req,res))return;const kind=req.params.kind;if(!['promotion','maintenance'].includes(kind))return res.status(404).end();res.json(db.prepare('SELECT * FROM rg_owner_plans WHERE kind=? ORDER BY id DESC LIMIT 200').all(kind));});
+app.post('/api/admin/owner-plans/:kind',(req,res)=>{if(!requireAdmin(req,res))return;const kind=req.params.kind,b=req.body||{},title=String(b.title||'').trim(),description=String(b.description||'').trim(),start=String(b.starts_at||''),end=String(b.ends_at||'');const date=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;if(!['promotion','maintenance'].includes(kind)||!title||title.length>200||description.length>2000||!date(start)||!date(end)||end<start)return res.status(400).json({error:'Проверьте параметры'});db.prepare('INSERT INTO rg_owner_plans(kind,title,description,starts_at,ends_at) VALUES(?,?,?,?,?)').run(kind,title,description,start,end);res.status(201).json({success:true});});
+app.post('/api/admin/owner-plans/:kind/:id/archive',(req,res)=>{if(!requireAdmin(req,res))return;const r=db.prepare('UPDATE rg_owner_plans SET archived_at=CURRENT_TIMESTAMP WHERE kind=? AND id=? AND archived_at IS NULL').run(req.params.kind,Number(req.params.id));if(!r.changes)return res.status(404).json({error:'Запись не найдена'});res.json({success:true});});
+app.get('/api/admin/finance-preview',(req,res)=>{if(!requireAdmin(req,res))return;const r=db.prepare("SELECT COUNT(*) AS drafts,COALESCE(SUM(price_kopecks),0) AS planned_kopecks FROM rg_ad_placements WHERE status='draft'").get();res.json({...r,confirmed_revenue_kopecks:null,payments_connected:false});});
+
+app.get('/api/admin/moderator-stats',(req,res)=>{
+ if(!requireRight(req,res,'stats_view'))return;
+ res.setHeader('Cache-Control','no-store');
+ const count=q=>db.prepare(q).get().n;
+ res.json({users:count('SELECT COUNT(*) n FROM users'),pending:count("SELECT COUNT(*) n FROM giveaways WHERE status='pending'"),active:count("SELECT COUNT(*) n FROM giveaways WHERE status='active'"),completed:count("SELECT COUNT(*) n FROM giveaways WHERE status IN ('finished','completed')"),participants:count('SELECT COUNT(*) n FROM giveaway_participants')});
+});
+app.get('/api/admin/moderators',(req,res)=>{
+ const a=requireRight(req,res,'moderator_assign','moderator_remove','moderator_edit');if(!a)return;
+ res.setHeader('Cache-Control','no-store');res.json({owner:isAdminSession(a),rights:moderators.rights(a.userId),rows:moderators.list(a.userId)});
+});
+app.post('/api/admin/moderators',(req,res)=>{
+ const a=requireRight(req,res,'moderator_assign','moderator_edit');if(!a)return;
+ try{moderators.update(a.userId,req.body?.user_id,req.body?.permissions);res.json({success:true});}catch(e){if(!e.status)console.error('moderator update:',e.message);res.status(e.status||500).json({error:e.status?e.message:'Ошибка сохранения'});}
+});
+app.post('/api/admin/moderators/remove',(req,res)=>{
+ const a=requireRight(req,res,'moderator_remove');if(!a)return;
+ try{moderators.update(a.userId,req.body?.user_id,[],true);res.json({success:true});}catch(e){res.status(e.status||500).json({error:e.status?e.message:'Ошибка снятия'});}
+});
+app.get('/api/admin/moderators/audit',(req,res)=>{if(!requireAdmin(req,res))return;res.json(db.prepare('SELECT * FROM rg_moderator_audit ORDER BY id DESC LIMIT 100').all());});
+
+const promotions=createPromotions(db);
+const bonusInviteAttempts=new Map();
+app.get('/api/bonuses/status',(req,res)=>{
+ if(!requireUser(req,res))return;
+ res.setHeader('Cache-Control','no-store');
+ const now=Date.now();
+ const available=!!db.prepare("SELECT 1 FROM rg_bonus_campaigns c JOIN giveaways g ON g.id=c.giveaway_id WHERE c.kind='referral' AND c.state='scheduled' AND c.starts_ms<=? AND c.ends_ms>? AND g.status='active' AND g.draw_protocol_version=3 AND datetime(g.end_date||' '||g.end_time,'-180 minutes')>datetime('now') AND NOT EXISTS(SELECT 1 FROM giveaway_draws d WHERE d.giveaway_id=g.id) LIMIT 1").get(now,now);
+ res.json({referral_available:available});
+});
+app.post('/api/bonuses/invite',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ const id=Number(req.body?.giveaway_id);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'Некорректный розыгрыш'});
+ const r=promotions.issueInvite(id,a.userId);if(!r)return res.status(409).json({error:'Реферальная акция недоступна'});
+ res.setHeader('Cache-Control','no-store');res.json(r);
+});
+app.post('/api/bonuses/accept',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ const limit=consumeWindowAttempt(bonusInviteAttempts,a.userId,15,60000);if(!limit.allowed)return res.status(429).json({error:'Слишком много попыток'});
+ const r=promotions.acceptInvite(req.body?.code,a.userId);if(!r)return res.status(409).json({error:'Код недействителен, уже использован или участие зарегистрировано'});
+ res.json(r);
+});
+app.post('/api/bonuses/claim-active',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ const id=Number(req.body?.giveaway_id);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'Некорректный розыгрыш'});
+ const awarded=promotions.claimActive(id,a.userId);res.json({awarded});
+});
+
+app.get('/api/admin/bonus-campaigns',(req,res)=>{
+ if(!requireAdmin(req,res))return;
+ res.setHeader('Cache-Control','no-store');res.json({rows:promotions.list(),draw_integration:true,weighted_protocol_prepared:true});
+});
+app.post('/api/admin/bonus-campaigns',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ try{const id=db.transaction(()=>{const id=promotions.create(req.body||{});moderators.audit(a.userId,String(id),'bonus_draft');return id;}).immediate();res.status(201).json({id,state:'draft'});}catch(e){res.status(400).json({error:'Проверьте параметры: '+String(e.message).slice(0,200)});}
+});
+app.post('/api/admin/bonus-campaigns/:id/schedule',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1||req.body?.confirmed!==true)return res.status(400).json({error:'Подтвердите условия акции'});
+ try{const giveawayId=db.transaction(()=>{const gid=promotions.schedule(id);moderators.audit(a.userId,String(id),'bonus_schedule');return gid;}).immediate();res.json({success:true,giveaway_id:giveawayId});}catch(e){res.status(409).json({error:'Нельзя утвердить акцию: '+String(e.message).slice(0,200)});}
+});
+app.post('/api/admin/bonus-campaigns/:id/archive',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1||req.body?.confirmed!==true)return res.status(400).json({error:'Подтвердите архивирование'});
+ try{db.transaction(()=>{promotions.archive(id);moderators.audit(a.userId,String(id),'bonus_archive');}).immediate();res.json({success:true});}catch(e){res.status(409).json({error:'После публикации розыгрыша условия акции изменить нельзя'});}
+});
+app.get('/api/admin/bonus-organizer-ranking',(req,res)=>{
+ if(!requireAdmin(req,res))return;
+ const year=Number(req.query.year),half=Number(req.query.half);
+ if(!Number.isInteger(year)||year<2020||year>2100||![1,2].includes(half))return res.status(400).json({error:'Укажите год и полугодие'});
+ const start=new Date(Date.UTC(year,half===1?0:6,1)-10800000).toISOString(),finish=new Date(Date.UTC(year,half===1?6:12,1)-10800000).toISOString();
+ const rows=db.prepare(`SELECT g.organizer_id,u.first_name,COUNT(DISTINCT g.id) completed,COUNT(DISTINCT p.user_id) eligible_users FROM giveaways g JOIN giveaway_draws d ON d.giveaway_id=g.id LEFT JOIN users u ON u.max_user_id=g.organizer_id LEFT JOIN giveaway_participants p ON p.giveaway_id=g.id AND p.eligible_at_draw=1 WHERE g.status IN ('finished','completed') AND datetime(g.end_date||' '||g.end_time,'-'||COALESCE(g.timezone_offset,180)||' minutes')>=datetime(?) AND datetime(g.end_date||' '||g.end_time,'-'||COALESCE(g.timezone_offset,180)||' minutes')<datetime(?) GROUP BY g.organizer_id ORDER BY completed DESC,eligible_users DESC,g.organizer_id LIMIT 100`).all(start,finish);
+ res.json({rows,criterion:'Предварительный рейтинг по завершённым розыгрышам; при равенстве — по уникальным допущенным участникам'});
+});
+const finance=createFinance(db);
+const organizerAccess=createOrganizerAccess(db);
+const financeError=(res,e)=>res.status(e.status||500).json({error:e.status?e.message:'Ошибка финансовой операции'});
+app.get('/api/admin/finance',(req,res)=>{
+ if(!requireAdmin(req,res))return;
+ res.setHeader('Cache-Control','no-store');
+ const planned=db.prepare("SELECT COUNT(*) count,COALESCE(SUM(price_kopecks),0) amount FROM rg_ad_placements WHERE status='draft'").get();
+ const periods=finance.summarize();
+ res.json({periods,planned,payments_connected:false,tariffs:finance.tariffs()});
+});
+app.get('/api/admin/finance/entries',(req,res)=>{
+ if(!requireAdmin(req,res))return;
+ res.setHeader('Cache-Control','no-store');
+ const before=Number(req.query.before||Number.MAX_SAFE_INTEGER);
+ if(!Number.isSafeInteger(before)||before<1)return res.status(400).json({error:'Некорректная страница'});
+ const rows=db.prepare('SELECT * FROM rg_finance_entries WHERE id<? ORDER BY id DESC LIMIT 51').all(before);
+ const page=rows.slice(0,50);res.json({rows:page,next:rows.length>50?page[page.length-1].id:null});
+});
+app.post('/api/admin/finance/expense',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ const b=req.body||{};
+ if(b.confirmed!==true||!['hosting','domain','advertising','services','other'].includes(b.category))return res.status(400).json({error:'Подтвердите фактически оплаченный расход и категорию'});
+ try{const r=db.transaction(()=>{const r=finance.append({kind:'expense',category:b.category,amount:b.amount_kopecks,source:'owner_expense',reference:b.reference,description:b.description,actor_id:a.userId,occurred_ms:b.occurred_ms});if(!r.duplicate)moderators.audit(a.userId,String(r.id),'finance_expense');return r;}).immediate();res.json(r);}catch(e){financeError(res,e);}
+});
+app.post('/api/admin/finance/expense-reverse',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ const b=req.body||{},id=Number(b.id),r=finance.get(id);
+ if(!r||r.kind!=='expense'||b.confirmed!==true)return res.status(400).json({error:'Подтвердите исправление расхода'});
+ try{const result=db.transaction(()=>{const previous=db.prepare("SELECT id,description FROM rg_finance_entries WHERE source='owner_correction' AND reference=?").get('expense:'+id);if(previous){if(previous.description!==String(b.description||'').trim())throw Object.assign(new Error('Исправление уже зарегистрировано'),{status:409});return {id:previous.id,duplicate:true};}const r2=finance.append({kind:'expense_reverse',category:r.category,amount:r.amount,source:'owner_correction',reference:'expense:'+id,related_id:id,description:b.description,actor_id:a.userId,occurred_ms:Date.now()});moderators.audit(a.userId,String(r2.id),'finance_expense_reverse');return r2;}).immediate();res.json(result);}catch(e){financeError(res,e);}
+});
+app.post('/api/admin/finance/tariffs',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ try{const id=db.transaction(()=>{const id=finance.saveTariff(req.body||{});moderators.audit(a.userId,String(id),'tariff_draft');return id;}).immediate();res.json({id,status:'draft'});}catch(e){financeError(res,e);}
+});
+app.post('/api/admin/finance/tariffs/:id/archive',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ const id=Number(req.params.id);const r=db.transaction(()=>{const r=db.prepare('UPDATE rg_tariff_drafts SET archived_at=CURRENT_TIMESTAMP WHERE id=? AND archived_at IS NULL').run(id);if(r.changes)moderators.audit(a.userId,String(id),'tariff_archive');return r;}).immediate();
+ if(!r.changes)return res.status(404).json({error:'Черновик не найден'});res.json({success:true});
+});
+app.get('/api/admin/organizer-access',(req,res)=>{
+ if(!requireAdmin(req,res))return;res.setHeader('Cache-Control','no-store');res.json({rows:organizerAccess.list(),tariffs:finance.tariffs().filter(t=>t.kind==='organizer'&&!t.archived_at),payments_connected:false});
+});
+app.post('/api/admin/organizer-access',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ try{const r=db.transaction(()=>{const r=organizerAccess.grant(req.body||{},a.userId);if(!r.duplicate)moderators.audit(a.userId,String(r.id),'organizer_test_access');return r;}).immediate();res.json(r);}catch(e){financeError(res,e);}
+});
+app.post('/api/admin/organizer-access/:id/revoke',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ if(req.body?.confirmed!==true)return res.status(400).json({error:'Подтвердите отзыв доступа'});
+ try{db.transaction(()=>{organizerAccess.revoke(Number(req.params.id),req.body.reason);moderators.audit(a.userId,String(req.params.id),'organizer_access_revoke');}).immediate();res.json({success:true});}catch(e){financeError(res,e);}
+});
+app.get('/api/organizer/access',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;res.setHeader('Cache-Control','no-store');res.json({rows:organizerAccess.summary(a.userId),payments_connected:false,now_ms:Date.now()});
+});
+app.post('/api/organizer/analytics',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;res.setHeader('Cache-Control','no-store');
+ try{res.json(organizerAccess.analytics(a.userId,Number(req.body?.giveaway_id)));}catch(e){financeError(res,e);}
+});
+app.get('/api/maintenance/status',(req,res)=>{
+ if(!requireUser(req,res))return;res.setHeader('Cache-Control','no-store');res.json({active:['create','ads'].map(k=>maintenance.active(k)).filter(Boolean)});
+});
+app.get('/api/admin/maintenance',(req,res)=>{
+ if(!requireAdmin(req,res))return;res.setHeader('Cache-Control','no-store');
+ const count=q=>db.prepare(q).get().n;
+ res.json({rows:maintenance.list(),active_draws:count("SELECT COUNT(*) n FROM giveaways WHERE status='active'"),pending_draws:count("SELECT COUNT(*) n FROM giveaways WHERE status='pending'"),enabled_ads:count("SELECT COUNT(*) n FROM rg_ad_creatives WHERE enabled=1"),now_ms:Date.now()});
+});
+app.post('/api/admin/maintenance',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ try{const id=db.transaction(()=>{const id=maintenance.schedule(req.body||{},a.userId);moderators.audit(a.userId,String(id),'maintenance_schedule');return id;}).immediate();res.status(201).json({id});}catch(e){res.status(e.status||500).json({error:e.status?e.message:'Ошибка сохранения'});}
+});
+app.post('/api/admin/maintenance/:id/cancel',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ if(req.body?.confirmed!==true)return res.status(400).json({error:'Подтвердите отмену'});
+ const id=Number(req.params.id);const r=db.transaction(()=>{const r=maintenance.cancel(id);if(r.changes)moderators.audit(a.userId,String(id),'maintenance_cancel');return r;}).immediate();
+ if(!r.changes)return res.status(409).json({error:'Период уже завершён или отменён'});res.json({success:true});
+});
+
+app.get('/api/admin/backup-status',(req,res)=>{
+ if(!requireAdmin(req,res))return;res.setHeader('Cache-Control','no-store');
+ try{const d=JSON.parse(fs.readFileSync(BACKUP_STATUS_FILE,'utf8'));res.json({ok:d.ok===true,latest:d.latest??null,bytes:d.bytes??null,count:d.count??null,retention_days:d.retention_days??14,files_verified:d.files_verified??null,restore_verified:d.restore_verified===true,failed_at:d.failed_at??null});}catch{res.json({ok:false,restore_verified:false});}
+});
+
+const server = app.listen(RG_PORT, '127.0.0.1', () => console.log('RandGoRus web server: http://127.0.0.1:'+RG_PORT));
+void refreshMaxProbe();
+const maxProbeTimer=setInterval(()=>void refreshMaxProbe(),60000);
+maxProbeTimer.unref();
 server.keepAliveTimeout = 65000;
 server.headersTimeout = 66000;
 server.on('error', err => {
@@ -2096,6 +2470,7 @@ let shuttingDown = false;
 function shutdownWeb(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
+  clearInterval(maxProbeTimer);
   console.log(`RandGoRus web shutdown: ${signal}`);
   const force = setTimeout(() => process.exit(1), 10000);
   force.unref();

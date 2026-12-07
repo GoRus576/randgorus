@@ -119,13 +119,13 @@ html:not(.rg-booting) #rgStartupLoader{display:none!important}
 
 <section id="homeView" class="view active">
 <div class="hero"><div class="stat"><strong id="completedCount">0</strong><small>🏆 завершено</small></div><div class="stat"><strong id="participantsCount">0</strong><small>👥 участников</small></div><div class="stat"><strong id="winnersCount">0</strong><small>🎁 победителей</small></div></div>
-<div class="tabs"><button class="tab active" data-sort="new">🆕 Новые</button><button class="tab" data-sort="popular">🔥 Активные</button><button class="tab" data-sort="soon">⏳ Скоро</button><button class="tab" data-sort="completed">🏆 Завершённые</button></div>
-<div class="search-row"><input class="search" id="search" placeholder="🔎 Поиск розыгрышей и призов"></div>
+<div class="rg-ad-banner" id="rgCommercialBanner" aria-label="Рекламное место"><div class="rg-ad-icon"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 15-6v14L3 13zM7 15l2 5h3l-2-4M21 9v6"/></svg></div><div class="rg-ad-copy"><b>Рекламное место</b><span>Здесь может быть ваша реклама</span></div></div><div class="tabs"><button class="tab active" data-sort="new">🆕 Новые</button><button class="tab" data-sort="popular">🔥 Активные</button><button class="tab" data-sort="soon">⏳ Скоро</button><button class="tab" data-sort="completed">🏆 Завершённые</button></div>
+<div class="search-row" id="rgCatalogSearch"><input class="search" id="search" placeholder="Поиск розыгрышей и призов"></div>
 <div class="rg-ad-banner" id="cityBanner" aria-live="polite">
   <div class="rg-ad-icon" id="cityBannerIcon">🤖</div>
   <div class="rg-ad-copy" id="cityBannerCopy">
     <b id="cityBannerTitle">Фото приза</b>
-    <span id="cityBannerText">Выберите фото — RandGoRus подготовит изображение для конкурса.</span>
+    <span id="cityBannerText">Выберите фото — RandGoRus подготовит изображение для розыгрыша.</span>
   </div>
 </div>
 <script id="randgorus-ad-rotation">
@@ -133,12 +133,12 @@ html:not(.rg-booting) #rgStartupLoader{display:none!important}
   window.RG_GROWTH_BANNER=window.RG_GROWTH_BANNER||{prize:0,max:10000,users:0,target:5000};
   const slides=[
     {icon:'💰',title:'Приз растёт',text:()=>{const g=window.RG_GROWTH_BANNER||{};return 'Сейчас '+Number(g.prize||0).toLocaleString('ru-RU')+' ₽ из '+Number(g.max||10000).toLocaleString('ru-RU')+' ₽ · '+Number(g.users||0).toLocaleString('ru-RU')+' / '+Number(g.target||5000).toLocaleString('ru-RU')+' участников · +2 ₽ за каждого нового участника.';}},
-    {icon:'🤖',title:'Фото приза',text:'Выберите фото — RandGoRus подготовит изображение для конкурса.'},
-    {icon:'🏆',title:'Автоматический выбор победителя',text:'В авто-режиме бот сам завершит конкурс, выберет победителя и отправит уведомления.'},
+    {icon:'🤖',title:'Фото приза',text:'Выберите фото — RandGoRus подготовит изображение для розыгрыша.'},
+    {icon:'🏆',title:'Автоматический выбор победителя',text:'В авто-режиме бот сам завершит розыгрыш, выберет победителя и отправит уведомления.'},
     {icon:'📢',title:'Проверка обязательной подписки',text:'Перед участием бот проверяет, подписан ли пользователь на указанный канал организатора.'},
-    {icon:'⏸️',title:'Защита конкурса при проблеме с каналом',text:'Если обязательный канал перестал подтверждаться, конкурс приостанавливается до исправления.'},
+    {icon:'⏸️',title:'Защита розыгрыша при проблеме с каналом',text:'Если обязательный канал перестал подтверждаться, розыгрыш приостанавливается до исправления.'},
     {icon:'🔐',title:'Проверка честности результата',text:'Для розыгрыша заранее фиксируется код честности, а после завершения результат можно проверить.'},
-    {icon:'🛡️',title:'Модерация перед публикацией',text:'Новый конкурс сначала проходит проверку и только после одобрения появляется для участников.'}
+    {icon:'🛡️',title:'Модерация перед публикацией',text:'Новый розыгрыш сначала проходит проверку и только после одобрения появляется для участников.'}
   ];
   let i=0,currentIndex=-1;
   const icon=document.getElementById('cityBannerIcon');
@@ -154,17 +154,17 @@ html:not(.rg-booting) #rgStartupLoader{display:none!important}
 </script>
 <div id="catalog"></div>
 </section>
-<section id="createView" class="view"><div class="form-card create-full create-wizard"><h2>🎁 Создать конкурс</h2><p class="create-hint">Заполните информацию о конкурсе и отправьте его на проверку.</p><h3>1️⃣ Основная информация</h3><input id="ctitle" placeholder="📝 Название конкурса"><input id="cprize" placeholder="🎁 Что разыгрываете?"><h3>2️⃣ Фото конкурса</h3><label class="photo-upload">🖼️ Выбрать фото приза<input id="cimage" type="file" accept="image/jpeg,image/png,image/webp" onchange="openPhotoEditor(this.files[0])"></label><button id="photoEditBtn" class="secondary photo-edit-btn" type="button" onclick="reopenPhotoEditor()" style="display:none">✂️ Настроить фото</button><div id="photoReady" class="photo-ready" style="display:none">🤖 Фото готовится…</div><div id="photoReview" class="photo-review" style="display:none"><img id="photoPreview" alt="Фото приза"><div class="photo-question">Фото готово для конкурса</div><small class="rg-photo-ready-note">Фото добавлено. Для изменения нажмите «Настроить фото» или выберите другое фото выше.</small></div><h3>3️⃣ Описание и условия</h3><textarea id="cdesc" placeholder="📝 Расскажите о конкурсе и условиях участия"></textarea><h3>4️⃣ 📢 Обязательная подписка</h3><input id="cchannel" placeholder="📢 Ссылка на подключённый канал"><small class="field-note">Выберите канал из раздела «Мои каналы». Подписка будет проверяться ботом.</small><h3>5️⃣ 🚚 Как получить приз?</h3><select id="cdelivery"><option value="delivery">📦 Доставка</option><option value="meeting">🤝 Личная встреча</option><option value="electronic">📱 Электронный приз</option></select><h3>6️⃣ 🏆 Победители</h3><input id="cwinners" type="number" min="1" value="1" placeholder="🏆 Количество победителей"><h3>7️⃣ 📅 Когда закончится конкурс?</h3><input id="cdate" type="date"><input id="ctime" type="time"><small class="field-note">🕒 Время указывается по МСК. После окончания новые участники не смогут присоединиться.</small><h3>8️⃣ 🎲 Как определить победителя?</h3><div class="winner-mode"><label><input type="radio" name="winnerMode" value="auto" checked> 🤖 <b>Автоматически</b><br><small>Бот сам завершит конкурс, выберет победителя и отдельно уведомит победителя и организатора.</small></label><label><input type="radio" name="winnerMode" value="manual"> 👤 <b>Вручную</b><br><small>После окончания организатор сам нажмёт кнопку «Выбрать победителя».</small></label></div><button class="create-btn" onclick="previewGiveaway()">👁️ ПРЕДВАРИТЕЛЬНЫЙ ПРОСМОТР</button><button class="create-btn secondary" onclick="createGiveaway()">🚀 ОТПРАВИТЬ НА МОДЕРАЦИЮ</button></div></section><section id="participationsView" class="view"><div class="form-card"><h2>🎁 Мои участия</h2><div id="participationsData"></div></div></section>
+<section id="createView" class="view"><div class="form-card create-full create-wizard"><h2>🎁 Создать розыгрыш</h2><p class="create-hint">Заполните информацию о розыгрыше и отправьте его на проверку.</p><h3>1️⃣ Основная информация</h3><input id="ctitle" placeholder="📝 Название розыгрыша"><input id="cprize" placeholder="🎁 Что разыгрываете?"><h3>2️⃣ Фото розыгрыша</h3><label class="photo-upload">🖼️ Выбрать фото приза<input id="cimage" type="file" accept="image/jpeg,image/png,image/webp" onchange="openPhotoEditor(this.files[0])"></label><button id="photoEditBtn" class="secondary photo-edit-btn" type="button" onclick="reopenPhotoEditor()" style="display:none">✂️ Настроить фото</button><div id="photoReady" class="photo-ready" style="display:none">🤖 Фото готовится…</div><div id="photoReview" class="photo-review" style="display:none"><img id="photoPreview" alt="Фото приза"><div class="photo-question">Фото готово для розыгрыша</div><small class="rg-photo-ready-note">Фото добавлено. Для изменения нажмите «Настроить фото» или выберите другое фото выше.</small></div><h3>3️⃣ Описание и условия</h3><textarea id="cdesc" placeholder="📝 Расскажите о розыгрыше и условиях участия"></textarea><h3>4️⃣ 📢 Обязательная подписка</h3><input id="cchannel" placeholder="📢 Ссылка на подключённый канал"><small class="field-note">Выберите канал из раздела «Мои каналы». Подписка будет проверяться ботом.</small><h3>5️⃣ 🚚 Как получить приз?</h3><select id="cdelivery"><option value="delivery">📦 Доставка</option><option value="meeting">🤝 Личная встреча</option><option value="electronic">📱 Электронный приз</option></select><h3>6️⃣ 🏆 Победители</h3><input id="cwinners" type="number" min="1" value="1" placeholder="🏆 Количество победителей"><h3>7️⃣ 📅 Когда закончится розыгрыш?</h3><input id="cdate" type="date"><input id="ctime" type="time"><small class="field-note">🕒 Время указывается по МСК. После окончания новые участники не смогут присоединиться.</small><h3>8️⃣ 🎲 Как определить победителя?</h3><div class="winner-mode"><label><input type="radio" name="winnerMode" value="auto" checked> 🤖 <b>Автоматически</b><br><small>Бот сам завершит розыгрыш, выберет победителя и отдельно уведомит победителя и организатора.</small></label><label><input type="radio" name="winnerMode" value="manual"> 👤 <b>Вручную</b><br><small>После окончания организатор сам нажмёт кнопку «Выбрать победителя».</small></label></div><button class="create-btn" onclick="previewGiveaway()">👁️ ПРЕДВАРИТЕЛЬНЫЙ ПРОСМОТР</button><button class="create-btn secondary" onclick="createGiveaway()">🚀 ОТПРАВИТЬ НА МОДЕРАЦИЮ</button></div></section><section id="participationsView" class="view"><div class="form-card"><h2>🎁 Мои участия</h2><div id="participationsData"></div></div></section>
 <section id="notificationsView" class="view"><div class="form-card notifications-card"><h2>🔔 Уведомления</h2><div id="notificationsData"></div></div></section>
 <section id="contestView" class="view"><div class="contest-page"><button class="contest-back" type="button" onclick="backToHome()">← Назад</button><div id="contestPageContent"></div></div></section>
-<section id="adminView" class="view"><div class="form-card"><h2>🔐 Админ-панель</h2><div id="adminStats" class="admin-stats"></div><div class="admin-actions"><button id="adminContestsBtn" type="button" class="create-btn">🎁 Конкурсы</button><button id="adminPendingBtn" type="button" class="create-btn secondary">⏳ На модерации</button><button id="adminUsersBtn" type="button" class="create-btn secondary">👥 Пользователи</button><button id="adminSystemBtn" type="button" class="create-btn secondary">🛡️ Система</button><button id="adminLegalBtn" type="button" class="create-btn secondary">📄 Реквизиты</button></div><div id="adminContent"></div></div></section>
-<section id="profileView" class="view"><div class="profile-card"><div class="profile-top"><div id="profileAvatar" class="profile-avatar">👤</div><div class="profile-main"><div id="profileName" class="profile-name">Пользователь</div><div id="profileStatus" class="profile-status">🟢 Активный участник</div></div></div><div id="profileStats" class="profile-stats"></div><div class="profile-menu"><button data-rg-role="contestant" onclick="loadMySection('participations')"><span>🎁</span><b>Мои участия</b><small>Конкурсы, в которых вы участвуете</small></button><button data-rg-role="contestant" onclick="loadMySection('wins')"><span>🏆</span><b>Мои победы</b><small>Выигранные конкурсы</small></button><button data-rg-role="organizer" onclick="loadMySection('giveaways')"><span>📋</span><b>Мои конкурсы</b><small>Созданные вами розыгрыши</small></button><button type="button" onclick="openPromotions()"><span>🎁</span><b>Акции</b><small>Бонусы и специальные предложения RandGoRus</small></button><button type="button" onclick="openFeedback()"><span>💬</span><b>Обратная связь</b><small>Вопрос, предложение или сообщение об ошибке</small></button><button type="button" onclick="openProfileDocuments()"><span>📄</span><b>Документы</b><small>Соглашение, правила и персональные данные</small></button><button type="button" onclick="openMyMessages()"><span>💬</span><b>Мои сообщения</b><small>Переписки по розыгрышам</small></button><button data-rg-role="organizer" type="button" onclick="openMyChannels()"><span>📢</span><b>Мои каналы</b><small>Подключённые каналы организатора</small></button><button id="rgModeSwitchButton" type="button" onclick="rgOpenModeChooser(true)"><span>🔄</span><b>Сменить режим</b><small id="rgModeSwitchText">Конкурсант или организатор</small></button><button type="button" onclick="openDataDeletionRequest()"><span>🗑️</span><b>Удалить аккаунт и данные</b><small>Отправить запрос на прекращение обработки данных</small></button></div><div id="myList" class="profile-list"></div><button class="create-btn profile-edit-btn" onclick="openProfileEditWindow()">✏️ Редактировать профиль</button><div id="profileEdit" class="profile-edit" style="display:none"><input id="pname" placeholder="Имя"><input id="purl" placeholder="Ссылка на профиль MAX"><button type="button" class="create-btn" onclick="saveProfile(event)">СОХРАНИТЬ ПРОФИЛЬ</button></div></div></section>
+<section id="adminView" class="view"><div class="form-card"><h2>🔐 Админ-панель</h2><div id="adminStats" class="admin-stats"></div><div class="admin-actions"><button id="adminContestsBtn" type="button" class="create-btn">🎁 Розыгрыши</button><button id="adminPendingBtn" type="button" class="create-btn secondary">⏳ На модерации</button><button id="adminUsersBtn" type="button" class="create-btn secondary">👥 Пользователи</button><button id="adminSystemBtn" type="button" class="create-btn secondary">🛡️ Система</button><button id="adminLegalBtn" type="button" class="create-btn secondary">📄 Реквизиты</button></div><div id="adminContent"></div></div></section>
+<section id="profileView" class="view"><div class="profile-card"><div class="profile-top"><div id="profileAvatar" class="profile-avatar">👤</div><div class="profile-main"><div id="profileName" class="profile-name">Пользователь</div><div id="profileStatus" class="profile-status">🟢 Активный участник</div></div></div><div id="profileStats" class="profile-stats"></div><div class="profile-menu"><button data-rg-role="contestant" onclick="loadMySection('participations')"><span>🎁</span><b>Мои участия</b><small>Розыгрыши, в которых вы участвуете</small></button><button data-rg-role="contestant" onclick="loadMySection('wins')"><span>🏆</span><b>Мои победы</b><small>Выигранные розыгрыши</small></button><button data-rg-role="organizer" onclick="loadMySection('giveaways')"><span>📋</span><b>Мои розыгрыши</b><small>Созданные вами розыгрыши</small></button><button type="button" onclick="openPromotions()"><span>🎁</span><b>Акции</b><small>Бонусы и специальные предложения RandGoRus</small></button><button type="button" onclick="openFeedback()"><span>💬</span><b>Обратная связь</b><small>Вопрос, предложение или сообщение об ошибке</small></button><button type="button" onclick="openProfileDocuments()"><span>📄</span><b>Документы</b><small>Соглашение, правила и персональные данные</small></button><button type="button" onclick="openMyMessages()"><span>💬</span><b>Мои сообщения</b><small>Переписки по розыгрышам</small></button><button data-rg-role="organizer" type="button" onclick="openMyChannels()"><span>📢</span><b>Мои каналы</b><small>Подключённые каналы организатора</small></button><button id="rgModeSwitchButton" type="button" onclick="rgOpenModeChooser(true)"><span>🔄</span><b>Сменить режим</b><small id="rgModeSwitchText">Участник или организатор</small></button><button type="button" onclick="openDataDeletionRequest()"><span>🗑️</span><b>Удалить аккаунт и данные</b><small>Отправить запрос на прекращение обработки данных</small></button></div><div id="myList" class="profile-list"></div><button class="create-btn profile-edit-btn" onclick="openProfileEditWindow()">✏️ Редактировать профиль</button><div id="profileEdit" class="profile-edit" style="display:none"><input id="pname" placeholder="Имя"><input id="purl" placeholder="Ссылка на профиль MAX"><button type="button" class="create-btn" onclick="saveProfile(event)">СОХРАНИТЬ ПРОФИЛЬ</button></div></div></section>
 </div>
-<nav class="bottom"><div class="nav"><button id="rgNavHome" class="active" data-view="homeView"><span>⌂</span>Главная</button><button id="rgNavCreate" data-rg-nav-role="organizer" data-view="createView"><span>⊕</span>Создать</button><button id="rgNavParticipations" data-rg-nav-role="contestant" data-view="participationsView"><span>🎁</span>Участия</button><button id="rgNavNotifications" data-rg-nav-role="contestant" data-view="notificationsView"><span>🔔</span>Уведомления</button><button id="rgNavGiveaways" data-rg-nav-role="organizer" type="button" onclick="rgOpenOrganizerSection('giveaways',this)"><span>📋</span>Конкурсы</button><button id="rgNavChannels" data-rg-nav-role="organizer" type="button" onclick="rgOpenOrganizerSection('channels',this)"><span>📢</span>Каналы</button><button id="rgNavProfile" data-view="profileView"><span>♟</span>Профиль</button><button id="adminNav" data-view="adminView" style="display:none"><span>🔐</span>Админ</button></div></nav>
+<nav class="bottom"><div class="nav"><button id="rgNavHome" class="active" data-view="homeView"><span>⌂</span>Главная</button><button id="rgNavCreate" data-rg-nav-role="organizer" data-view="createView"><span>⊕</span>Создать</button><button id="rgNavParticipations" data-rg-nav-role="contestant" data-view="participationsView"><span>🎁</span>Участия</button><button id="rgNavNotifications" data-rg-nav-role="contestant" data-view="notificationsView"><span>🔔</span>Уведомления</button><button id="rgNavGiveaways" data-rg-nav-role="organizer" type="button" onclick="rgOpenOrganizerSection('giveaways',this)"><span>📋</span>Розыгрыши</button><button id="rgNavChannels" data-rg-nav-role="organizer" type="button" onclick="rgOpenOrganizerSection('channels',this)"><span>📢</span>Каналы</button><button id="rgNavProfile" data-view="profileView"><span>♟</span>Профиль</button><button id="adminNav" data-view="adminView" style="display:none"><span>🔐</span>Админ</button></div></nav>
 <div id="profileWindow" class="modal rg-profile-window"><div class="modalbox rg-profile-window-box"><button class="close" type="button" onclick="closeProfileWindow()">×</button><h2 id="profileWindowTitle" class="rg-profile-window-title">Профиль</h2><div id="profileWindowContent"></div></div></div>
 <div id="adminWindow" class="modal rg-admin-window"><div class="modalbox rg-admin-window-box"><button class="close" type="button" onclick="closeAdminWindow()">×</button><h2 id="adminWindowTitle" class="rg-admin-window-title">Админ-панель</h2><div id="adminWindowContent"></div></div></div>
 <div id="legalWindow" class="modal rg-legal-window"><div class="modalbox rg-legal-window-box"><button class="close" type="button" onclick="closeLegalWindow()">×</button><h2 id="legalWindowTitle" class="rg-legal-window-title">Документ</h2><p id="legalWindowDescription" class="rg-legal-window-description">Официальный документ RandGoRus.</p><iframe id="legalWindowFrame" class="rg-legal-window-frame" title="Документ RandGoRus" sandbox="allow-same-origin allow-scripts"></iframe></div></div>
-<div id="rgModeWindow" class="modal rg-mode-window" aria-hidden="true"><div class="modalbox rg-mode-window-box"><button id="rgModeClose" class="close" type="button" onclick="rgCloseModeChooser()" style="display:none">×</button><div class="rg-mode-logo">RGR</div><h2>Как вы хотите использовать RandGoRus?</h2><p>Выберите режим. Его можно изменить позже в профиле.</p><button type="button" class="rg-mode-choice" onclick="rgSetUserMode('contestant')"><span>🎁</span><b>Я КОНКУРСАНТ</b><small>Участвовать в розыгрышах, следить за участиями и победами.</small></button><button type="button" class="rg-mode-choice" onclick="rgSetUserMode('organizer')"><span>📣</span><b>Я ОРГАНИЗАТОР</b><small>Создавать конкурсы, управлять своими розыгрышами и каналами.</small></button></div></div>
+<div id="rgModeWindow" class="modal rg-mode-window" aria-hidden="true"><div class="modalbox rg-mode-window-box"><button id="rgModeClose" class="close" type="button" onclick="rgCloseModeChooser()" style="display:none">×</button><div class="rg-mode-logo">RGR</div><h2>Как вы хотите использовать RandGoRus?</h2><p>Выберите режим. Его можно изменить позже в профиле.</p><button type="button" class="rg-mode-choice" onclick="rgSetUserMode('contestant')"><span>🎁</span><b>Я УЧАСТНИК</b><small>Участвовать в розыгрышах, следить за участиями и победами.</small></button><button type="button" class="rg-mode-choice" onclick="rgSetUserMode('organizer')"><span>📣</span><b>Я ОРГАНИЗАТОР</b><small>Создавать розыгрыши, управлять своими розыгрышами и каналами.</small></button></div></div>
 <div id="modal" class="modal"><div class="modalbox"><button class="close" onclick="closeModal()">×</button><div id="modalContent"></div></div></div>
 <style id="rg-admin-window-style-v1">
 #adminWindow{z-index:90!important}
@@ -342,7 +342,7 @@ body{position:relative!important;inset:auto!important}
 #homeView{padding-bottom:8px!important}
 </style>
 <style id="randgorus-catalog-only-scroll">
-/* Фиксируем шапку и элементы управления. Прокручивается только каталог конкурсов */
+/* Фиксируем шапку и элементы управления. Прокручивается только каталог розыгрышей */
 :root{--rg-header-h:156px;--rg-menu-h:56px}
 .app{height:100dvh!important;min-height:100dvh!important;max-height:100dvh!important;overflow:hidden!important;padding:0!important;display:flex!important;flex-direction:column!important}
 .top{flex:0 0 var(--rg-header-h)!important}
@@ -468,7 +468,7 @@ html,body{background:#090909!important}
 </style>
 
 <style id="randgorus-fixed-grid-layout">
-/* Компактные карточки конкурсов на Главной */
+/* Компактные карточки розыгрышей на Главной */
 .search-row{display:block!important}
 .search{width:100%!important;box-sizing:border-box!important}
 .filter-btn,#designMenu{display:none!important}
@@ -602,7 +602,7 @@ document.querySelectorAll('#catalog .photo').forEach(function(b){b.style.backgro
 <style id="winner-mode-style">.winner-mode{margin:14px 0;padding:14px;border:1px solid var(--line);border-radius:14px}.winner-mode>b{display:block;margin-bottom:10px}.winner-mode label{display:block;margin:8px 0;padding:10px;border:1px solid var(--line);border-radius:10px;cursor:pointer}.winner-mode small{display:block;margin:5px 0 0 24px;color:var(--muted);line-height:1.35}</style>
 
 <style id="create-full-style">.create-full h3{margin:20px 0 8px;font-size:15px}.create-hint,.field-note{display:block;color:var(--muted);font-size:12px;line-height:1.45;margin:4px 0 10px}.create-full select{width:100%;padding:13px;margin:6px 0;border-radius:12px;background:transparent;color:inherit;border:1px solid var(--line)}</style>
-<script>function previewGiveaway(){if(window.cropPhotoBusy){showNotice('Фото ещё готовится. Подождите несколько секунд');return}const img=String(window.cropData||'');if(!img||!/^data:image\/(webp|png|jpeg|jpg);base64,/i.test(img)){showNotice('Добавьте и обрежьте фотографию приза');return}const title=(document.getElementById('ctitle')?.value||'').trim(),prize=(document.getElementById('cprize')?.value||'').trim(),description=(document.getElementById('cdesc')?.value||'').trim(),channel=(document.getElementById('cchannel')?.value||'').trim(),date=(document.getElementById('cdate')?.value||''),time=(document.getElementById('ctime')?.value||''),winners=Number(document.getElementById('cwinners')?.value||0);if(!title)return showNotice('Укажите название конкурса');if(!prize)return showNotice('Укажите приз');if(!description)return showNotice('Заполните описание и условия');if(!channel)return showNotice('Выберите обязательный канал из списка');if(!date||!time)return showNotice('Укажите дату и время окончания');if(!Number.isInteger(winners)||winners<1||winners>100)return showNotice('Количество победителей: от 1 до 100');const c=document.getElementById('modalContent'),modal=document.getElementById('modal'),mode=document.querySelector('input[name="winnerMode"]:checked')?.value==='manual'?'👤 Вручную':'🤖 Автоматически';if(!c||!modal)return showNotice('Окно предварительного просмотра не найдено');c.innerHTML='<h2>👁️ Предварительный просмотр</h2><img class="modal-photo" src="'+escapeHtml(img)+'" alt="Готовое фото приза"><p>🎁 <b>'+escapeHtml(title)+'</b></p><p>🎁 Приз: '+escapeHtml(prize)+'</p><p>📢 Канал: '+escapeHtml(channel)+'</p><p>🏆 Победителей: '+winners+'</p><p>📅 Окончание: '+escapeHtml(date)+' '+escapeHtml(time)+' МСК</p><p>🎲 Выбор: '+mode+'</p><p class="field-note">Фото подготовлено из выбранного изображения.</p>';modal.classList.add('show')}</script>
+<script>function previewGiveaway(){if(window.cropPhotoBusy){showNotice('Фото ещё готовится. Подождите несколько секунд');return}const img=String(window.cropData||'');if(!img||!/^data:image\/(webp|png|jpeg|jpg);base64,/i.test(img)){showNotice('Добавьте и обрежьте фотографию приза');return}const title=(document.getElementById('ctitle')?.value||'').trim(),prize=(document.getElementById('cprize')?.value||'').trim(),description=(document.getElementById('cdesc')?.value||'').trim(),channel=(document.getElementById('cchannel')?.value||'').trim(),date=(document.getElementById('cdate')?.value||''),time=(document.getElementById('ctime')?.value||''),winners=Number(document.getElementById('cwinners')?.value||0);if(!title)return showNotice('Укажите название розыгрыша');if(!prize)return showNotice('Укажите приз');if(!description)return showNotice('Заполните описание и условия');if(!channel)return showNotice('Выберите обязательный канал из списка');if(!date||!time)return showNotice('Укажите дату и время окончания');if(!Number.isInteger(winners)||winners<1||winners>100)return showNotice('Количество победителей: от 1 до 100');const c=document.getElementById('modalContent'),modal=document.getElementById('modal'),mode=document.querySelector('input[name="winnerMode"]:checked')?.value==='manual'?'👤 Вручную':'🤖 Автоматически';if(!c||!modal)return showNotice('Окно предварительного просмотра не найдено');c.innerHTML='<h2>👁️ Предварительный просмотр</h2><img class="modal-photo" src="'+escapeHtml(img)+'" alt="Готовое фото приза"><p>🎁 <b>'+escapeHtml(title)+'</b></p><p>🎁 Приз: '+escapeHtml(prize)+'</p><p>📢 Канал: '+escapeHtml(channel)+'</p><p>🏆 Победителей: '+winners+'</p><p>📅 Окончание: '+escapeHtml(date)+' '+escapeHtml(time)+' МСК</p><p>🎲 Выбор: '+mode+'</p><p class="field-note">Фото подготовлено из выбранного изображения.</p>';modal.classList.add('show')}</script>
 
 <style>.wizard-progress{margin:8px 0 18px}.wizard-count{text-align:center;font-size:13px;color:var(--muted);margin-bottom:8px}.wizard-dots{display:flex;gap:5px;justify-content:center}.wizard-dot{width:8px;height:8px;border-radius:50%;background:#777}.wizard-dot.active{background:#ff9500}.wizard-nav{display:flex;gap:10px;margin-top:20px}.wizard-nav button{flex:1}.wizard-step{display:none}.wizard-step.active{display:block}</style><script>(function(){function initWizard(){const box=document.querySelector('.create-wizard');if(!box||box.dataset.wizard)return;box.dataset.wizard='1';const nodes=[...box.children],steps=[];let cur=null;for(const n of nodes){if(n.tagName==='H3'){cur=document.createElement('div');cur.className='wizard-step';steps.push(cur);box.insertBefore(cur,n);cur.appendChild(n)}else if(cur&&n.tagName!=='H2'&&!n.classList.contains('create-hint'))cur.appendChild(n)}if(!steps.length)return;const progress=document.createElement('div');progress.className='wizard-progress';progress.innerHTML='<div class="wizard-count"></div><div class="wizard-dots"></div>';box.insertBefore(progress,steps[0]);const nav=document.createElement('div');nav.className='wizard-nav';nav.innerHTML='<button type="button" class="secondary" id="wizBack">← НАЗАД</button><button type="button" class="create-btn" id="wizNext">ДАЛЕЕ →</button>';box.appendChild(nav);let i=0;function render(){steps.forEach((s,x)=>s.classList.toggle('active',x===i));progress.querySelector('.wizard-count').textContent='Шаг '+(i+1)+' из '+steps.length;progress.querySelector('.wizard-dots').innerHTML=steps.map((_,x)=>'<i class="wizard-dot '+(x===i?'active':'')+'"></i>').join('');document.getElementById('wizBack').style.visibility=i?'visible':'hidden';const next=document.getElementById('wizNext');next.textContent=i===steps.length-1?'👁️ ПРОСМОТР':'ДАЛЕЕ →';}document.getElementById('wizBack').onclick=()=>{if(i){i--;render()}};document.getElementById('wizNext').onclick=()=>{if(i<steps.length-1){i++;render()}else previewGiveaway()};render()}document.addEventListener('DOMContentLoaded',initWizard);setTimeout(initWizard,500)})()</script>
 
@@ -610,7 +610,7 @@ document.querySelectorAll('#catalog .photo').forEach(function(b){b.style.backgro
 
 <style id="wizard-field-column-visible">.create-wizard .wizard-step{width:100%;flex-direction:column!important;align-items:stretch!important}.create-wizard .wizard-step.active{display:flex!important}.create-wizard input,.create-wizard textarea,.create-wizard select{width:100%!important;box-sizing:border-box!important;margin:8px 0!important;height:46px!important;padding:0 14px!important;font-size:14px!important}.create-wizard textarea{height:120px!important;padding:14px!important}.create-wizard input::placeholder,.create-wizard textarea::placeholder{color:#b8c1c8!important;opacity:1!important}.create-wizard select{color:#fff!important}.create-wizard h3{font-size:17px!important;margin:8px 0 12px!important}.create-wizard .photo-upload{width:100%;box-sizing:border-box;margin:8px 0!important;font-size:14px}.create-wizard .winner-mode label{font-size:14px!important}</style>
 
-<style id="wizard-examples">.field-examples{font-size:11px!important;color:#8f9ba5!important;line-height:1.6!important;margin:-2px 4px 10px!important}.field-examples span{display:block}</style><script>document.addEventListener('DOMContentLoaded',()=>{const add=(id,items)=>{const e=document.getElementById(id);if(e&&!e.nextElementSibling?.classList.contains('field-examples'))e.insertAdjacentHTML('afterend','<div class="field-examples">'+items.map(x=>'<span>— '+x+'</span>').join('')+'</div>')};add('ctitle',['Розыгрыш iPhone 16','Розыгрыш 10 000 ₽']);add('cprize',['iPhone 16','Подарочный сертификат','10 000 ₽']);add('cdesc',['Подпишитесь на канал и нажмите «Участвовать»','Итоги будут подведены после окончания конкурса'])});</script>
+<style id="wizard-examples">.field-examples{font-size:11px!important;color:#8f9ba5!important;line-height:1.6!important;margin:-2px 4px 10px!important}.field-examples span{display:block}</style><script>document.addEventListener('DOMContentLoaded',()=>{const add=(id,items)=>{const e=document.getElementById(id);if(e&&!e.nextElementSibling?.classList.contains('field-examples'))e.insertAdjacentHTML('afterend','<div class="field-examples">'+items.map(x=>'<span>— '+x+'</span>').join('')+'</div>')};add('ctitle',['Розыгрыш iPhone 16','Розыгрыш 10 000 ₽']);add('cprize',['iPhone 16','Подарочный сертификат','10 000 ₽']);add('cdesc',['Подпишитесь на канал и нажмите «Участвовать»','Итоги будут подведены после окончания розыгрыша'])});</script>
 
 <style id="photo-upload-fix">.create-wizard .photo-upload{display:flex!important;align-items:center!important;justify-content:center!important;width:100%!important;min-height:46px!important;box-sizing:border-box!important;margin:8px 0!important;padding:0 14px!important;border:1px solid var(--line)!important;border-radius:8px!important;background:#0b151c!important;overflow:hidden!important}.create-wizard .photo-upload input{display:none!important}.create-wizard .photo-edit-btn,.create-wizard .photo-ready{width:100%!important;box-sizing:border-box!important;margin:8px 0!important;border-radius:8px!important}.create-wizard .photo-ready{padding:12px!important;border:1px solid var(--line)!important}</style>
 <style id="photo-review-style">.photo-review{width:100%;box-sizing:border-box;margin:9px 0 12px;padding:10px;border:1px solid rgba(212,175,55,.45);border-radius:12px;background:rgba(4,12,18,.82)}.photo-review img{display:block;width:100%;aspect-ratio:780/380;object-fit:cover;border-radius:10px;border:1px solid rgba(212,175,55,.28);background:#050a0e}.photo-question{margin:10px 0 7px;font-weight:800;color:#ffd98b;text-align:center}.photo-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}.photo-actions button{min-height:40px;border-radius:9px;border:1px solid var(--line);background:#101820;color:#fff;font-weight:800}.photo-review small{display:block;margin-top:9px;color:#9aa6af;line-height:1.35;text-align:center}</style>
@@ -721,7 +721,7 @@ html,body{width:100%;min-height:100%;overflow-x:hidden}
 </style>
 
 <style id="rg-admin-list-scroll-final">
-/* Админ-панель: верхняя часть стоит на месте, прокручивается только список конкурсов/пользователей */
+/* Админ-панель: верхняя часть стоит на месте, прокручивается только список розыгрышей/пользователей */
 #adminView.view.active{
   display:flex!important;
   flex:1 1 auto!important;
@@ -774,7 +774,7 @@ async function openAdminEdit(id){
     const deliveryValues=[['delivery','📦 Доставка'],['meeting','🤝 Личная встреча'],['electronic','📱 Электронный приз']];
     const currentDelivery=String(g.delivery_type||'');
     const deliveryOptions=(currentDelivery&&!deliveryValues.some(x=>x[0]===currentDelivery)?'<option selected value="'+escapeHtml(currentDelivery)+'">'+escapeHtml(currentDelivery)+'</option>':'')+deliveryValues.map(x=>'<option value="'+x[0]+'"'+(currentDelivery===x[0]?' selected':'')+'>'+x[1]+'</option>').join('');
-    c.innerHTML='<h2>✏️ Редактировать конкурс</h2><div class="admin-edit-form">'
+    c.innerHTML='<h2>✏️ Редактировать розыгрыш</h2><div class="admin-edit-form">'
       +'<input id="aeTitle" placeholder="Название" value="'+escapeHtml(g.title||'')+'">'
       +'<input id="aePrize" placeholder="Приз" value="'+escapeHtml(g.prize||'')+'">'
       +'<textarea id="aeDesc" placeholder="Описание">'+escapeHtml(g.description||'')+'</textarea>'
@@ -785,15 +785,15 @@ async function openAdminEdit(id){
       +'<select id="aeWinnerMode"><option value="auto"'+(g.winner_mode!=='manual'?' selected':'')+'>🤖 Автоматически</option><option value="manual"'+(g.winner_mode==='manual'?' selected':'')+'>👤 Вручную</option></select>'
       +'<div class="admin-edit-actions"><button type="button" class="admin-cancel" onclick="closeModal()">Отмена</button><button type="button" class="admin-save" onclick="saveAdminEdit('+Number(id)+')">💾 Сохранить</button></div></div>';
     document.getElementById('modal').classList.add('show');
-  }catch(e){showNotice(e.message||'Не удалось открыть конкурс')}
+  }catch(e){showNotice(e.message||'Не удалось открыть розыгрыш')}
 }
 async function saveAdminEdit(id){
   const body={title:document.getElementById('aeTitle').value,prize:document.getElementById('aePrize').value,description:document.getElementById('aeDesc').value,end_date:document.getElementById('aeDate').value,end_time:document.getElementById('aeTime').value,winners_count:document.getElementById('aeWinners').value,channel_url:document.getElementById('aeChannel').value,delivery_type:document.getElementById('aeDelivery').value,winner_mode:document.getElementById('aeWinnerMode').value};
-  try{await adminFetch('/api/admin/giveaways/'+id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});closeModal();await loadAdminGiveaways();loadCatalog();showNotice('Конкурс сохранён ✓')}catch(e){showNotice(e.message||'Ошибка сохранения')}
+  try{await adminFetch('/api/admin/giveaways/'+id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});closeModal();await loadAdminGiveaways();loadCatalog();showNotice('Розыгрыш сохранён ✓')}catch(e){showNotice(e.message||'Ошибка сохранения')}
 }
 async function deleteAdminGiveaway(id){
-  if(!confirm('Удалить этот конкурс? Это действие нельзя отменить.'))return;
-  try{await adminFetch('/api/admin/giveaways/'+id,{method:'DELETE',headers:{'Content-Type':'application/json'}});await loadAdmin();loadCatalog();showNotice('Конкурс удалён ✓')}catch(e){showNotice(e.message||'Ошибка удаления')}
+  if(!confirm('Удалить этот розыгрыш? Это действие нельзя отменить.'))return;
+  try{await adminFetch('/api/admin/giveaways/'+id,{method:'DELETE',headers:{'Content-Type':'application/json'}});await loadAdmin();loadCatalog();showNotice('Розыгрыш удалён ✓')}catch(e){showNotice(e.message||'Ошибка удаления')}
 }
 </script>
 
@@ -1259,7 +1259,7 @@ input:focus,textarea:focus,select:focus{border-color:#d4af37!important;box-shado
       const time=val('ctime');
       const winners=Number(val('cwinners')||1);
       const delivery=byId('cdelivery')?.selectedOptions?.[0]?.textContent||byId('cdelivery')?.value||'Не указано';
-      if(!title)return showNotice('Укажите название конкурса');
+      if(!title)return showNotice('Укажите название розыгрыша');
       if(!prize)return showNotice('Укажите приз');
       if(!description)return showNotice('Заполните описание и условия');
       if(!channel)return showNotice('Выберите канал из списка');
@@ -1368,7 +1368,7 @@ input:focus,textarea:focus,select:focus{border-color:#d4af37!important;box-shado
     return {title,prize,description,channel,delivery,deliveryText,date,time,winners,image,winnerMode};
   }
   function validate(data, forSubmit){
-    if(!data.title)return 'Укажите название конкурса';
+    if(!data.title)return 'Укажите название розыгрыша';
     if(!data.prize)return 'Укажите приз';
     if(forSubmit && !data.image)return 'Выберите фото приза и нажмите «Готово»';
     if(!data.description)return 'Заполните описание и условия';
@@ -1403,7 +1403,7 @@ input:focus,textarea:focus,select:focus{border-color:#d4af37!important;box-shado
     const submit=document.querySelector('#createView button[data-rg-submit-create="1"],#createView button[onclick="createGiveaway()"]');
     const oldText=submit?.textContent || '🚀 ОТПРАВИТЬ НА МОДЕРАЦИЮ';
     try{
-      if(window.rgCreateBusy)return notice('Конкурс уже отправляется…');
+      if(window.rgCreateBusy)return notice('Розыгрыш уже отправляется…');
       if(typeof window.rgRequireAuth==='function' && !(await window.rgRequireAuth()))return;
       const data=getCreateData();
       const error=validate(data,true);
@@ -1427,10 +1427,10 @@ input:focus,textarea:focus,select:focus{border-color:#d4af37!important;box-shado
       if(submit){submit.disabled=true;submit.textContent='⏳ ОТПРАВЛЯЮ…';}
       const r=await fetch('/api/giveaways',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'});
       const d=await r.json().catch(()=>({}));
-      if(!r.ok)throw new Error(d.error || 'Не удалось отправить конкурс');
-      notice(d.idempotent ? '✅ Этот конкурс уже был отправлен' : '🎉 Розыгрыш отправлен на модерацию!');
+      if(!r.ok)throw new Error(d.error || 'Не удалось отправить розыгрыш');
+      notice(d.idempotent ? '✅ Этот розыгрыш уже был отправлен' : '🎉 Розыгрыш отправлен на модерацию!');
       if(typeof loadCatalog==='function')loadCatalog();
-    }catch(e){console.error('createGiveaway hard:',e);notice(e.message || 'Ошибка отправки конкурса');}
+    }catch(e){console.error('createGiveaway hard:',e);notice(e.message || 'Ошибка отправки розыгрыша');}
     finally{window.rgCreateBusy=false;if(submit){submit.disabled=false;submit.textContent=oldText;}}
   };
   function bindButtons(){
@@ -1821,7 +1821,7 @@ button:focus-visible,
     if(!img||!stage||!img.naturalWidth||!img.naturalHeight)return;
     var sw=stage.clientWidth||stage.offsetWidth||1;
     var sh=stage.clientHeight||stage.offsetHeight||1;
-    window.cropBase=Math.max(sw/img.naturalWidth,sh/img.naturalHeight);
+    window.cropBase=Math.min(sw/img.naturalWidth,sh/img.naturalHeight);
     window.cropScale=1;
     window.cropX=(sw-img.naturalWidth*window.cropBase)/2;
     window.cropY=(sh-img.naturalHeight*window.cropBase)/2;
@@ -1852,12 +1852,13 @@ button:focus-visible,
     var img=document.getElementById('cropImage');
     if(!stage||!img||!img.naturalWidth)return notice('Фото ещё открывается. Подождите пару секунд');
     var c=document.createElement('canvas');
-    c.width=780;c.height=380;
+    var ratio=Math.min(1,1200/Math.max(img.naturalWidth,img.naturalHeight));
+    c.width=Math.max(1,Math.round(img.naturalWidth*ratio));
+    c.height=Math.max(1,Math.round(img.naturalHeight*ratio));
     var ctx=c.getContext('2d');
-    var k=780/Math.max(1,stage.clientWidth||stage.offsetWidth||780);
-    var base=Number(window.cropBase||1),scale=Number(window.cropScale||1),x=Number(window.cropX||0),y=Number(window.cropY||0);
-    ctx.fillStyle='#090909';ctx.fillRect(0,0,c.width,c.height);
-    ctx.drawImage(img,x*k,y*k,img.naturalWidth*base*scale*k,img.naturalHeight*base*scale*k);
+    ctx.fillStyle='#090909';
+    ctx.fillRect(0,0,c.width,c.height);
+    ctx.drawImage(img,0,0,c.width,c.height);
     window.cropPhotoSource=c.toDataURL('image/jpeg',0.88);
     window.cropData=window.cropPhotoSource;
     window.cropPhotoCheck='';
@@ -3003,5 +3004,207 @@ html.rg-admin-ready .bottom .nav #adminNav{
   .bottom{left:0!important;right:0!important;width:100vw!important;max-width:100vw!important;transform:none!important}
 }
 </style>
+<style id="rg-admin-grouped-v1">
+#adminView .form-card{background:#111!important;overflow-y:auto!important;display:block!important;padding:14px!important}
+#adminView .form-card>h2{color:#d5b66e!important;font-size:26px!important;margin:8px 0!important}
+#adminView .owner-sub{color:#bcbcbc;font-size:15px;margin:6px 0 10px}
+#adminView #adminStats{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important}
+#adminView #adminStats .admin-stat{background:#1d1d1d!important;border:0!important;border-radius:16px!important;text-align:left!important;padding:7px!important;min-height:60px!important;display:flex!important;flex-direction:column!important;gap:5px}
+#adminView .admin-stat b{font-size:18px!important;color:#eee!important}
+#adminView .admin-stat small{font-size:12px!important;color:#bbb!important;margin-top:auto}
+#adminView .owner-icon{display:block;color:#d5b66e;font-size:18px;line-height:1.2}
+#adminView .admin-actions,.app:has(#adminView.active) #adminView .admin-actions{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:5px!important}
+#adminView .admin-actions button{background:#1d1d1d!important;color:#ddd!important;border:0!important;border-radius:14px!important;width:100%!important;min-width:0!important;min-height:52px!important;margin:0!important;padding:5px 2px!important;font-size:12px!important;white-space:normal!important}
+#adminView .admin-actions button:disabled{opacity:.55!important}
+#adminView .admin-group-heading{grid-column:1/-1;color:#d5b66e;font-size:18px;margin:8px 0 3px}
+#adminView #adminContent{overflow:visible!important}
+
+#adminView.view.active,.app:has(#adminView.active) #adminView.view.active{overflow-y:auto!important;overflow-x:hidden!important;touch-action:pan-y!important;-webkit-overflow-scrolling:touch!important;min-height:0!important;overscroll-behavior-y:contain!important}
+#adminView.view.active .form-card,.app:has(#adminView.active) #adminView.view.active .form-card{height:auto!important;max-height:none!important;min-height:0!important;overflow:visible!important;display:block!important;touch-action:pan-y!important}
+#adminView.view.active #adminContent{height:auto!important;max-height:none!important;overflow:visible!important}
+
+#adminView.view.active .form-card,.app:has(#adminView.active) #adminView.view.active .form-card{background:transparent!important;border:0!important;box-shadow:none!important;border-radius:0!important;padding:0!important;margin:0!important}
+#adminView .form-card>h2{font-size:21px!important;margin:3px 0!important} #adminView .owner-sub{font-size:12px!important;margin:3px 0 7px!important} #adminView #adminStats{gap:5px!important;margin:5px 0!important} #adminView .admin-group-heading{font-size:15px!important}
+</style>
+<script id="rg-admin-grouped-script-v1">
+(function(){
+ const root=document.querySelector('#adminView .admin-actions'), stats=document.getElementById('adminStats');
+ if(!root||!stats)return;
+ const ad=document.createElement('button');ad.id='adminAdvertisingBtn';ad.type='button';ad.addEventListener('click',()=>window.openAdminWindow('Реклама','loadAdminAdvertising',ad));root.append(ad);
+ for(const [key,label] of [['Organizers', 'Организаторы'], ['Channels', 'Каналы'], ['Winners', 'Победители'], ['Analytics', 'Аналитика'], ['Support', 'Поддержка'], ['History', 'История действий']]){const b=document.createElement('button');b.type='button';b.id='adminOwner'+key+'Btn';b.addEventListener('click',()=>window.openAdminWindow(label,'loadOwner'+key,b));root.append(b);}
+ for(const [key,label] of [['Security', 'Безопасность'], ['Blocks', 'Чёрный список'], ['Moderators', 'Модераторы']]){const b=document.createElement('button');b.type='button';b.id='adminOwner'+key+'Btn';b.addEventListener('click',()=>window.openAdminWindow(label,'loadOwner'+key,b));root.append(b);}
+ for(const [key,label] of [['Promotions', 'Акции'], ['Finance', 'Финансы'], ['Assistants', 'ИИ-помощники'], ['Backups', 'Резервные копии'], ['Maintenance', 'Технические работы']]){const b=document.createElement('button');b.type='button';b.id='adminOwner'+key+'Btn';b.addEventListener('click',()=>window.openAdminWindow(label,'loadOwner'+key,b));root.append(b);}
+ const h=document.querySelector('#adminView .form-card>h2');h.textContent='RandGoRus';
+ const sub=document.createElement('div');sub.className='owner-sub';sub.textContent='Панель владельца';h.after(sub);
+ const specs=[['Пользователи','♙'],['Активные розыгрыши','♔'],['Доход за месяц','▤'],['Новые обращения','ⓘ']];
+ function renderStats(){
+ if(stats.dataset.ownerRendered==='1'&&stats.querySelector('.owner-icon'))return;
+ const values={};for(const e of stats.querySelectorAll('.admin-stat')){const k=e.querySelector('small'),v=e.querySelector('b');if(k&&v)values[k.textContent]=v.textContent;}
+ const data=[values['Пользователи']||'—',values['Активных']||'—','—', values['Обратная связь']===undefined?'—':values['Обратная связь']];
+ so.disconnect();stats.replaceChildren();
+ specs.forEach(([label,icon],i)=>{const e=document.createElement('div');e.className='admin-stat';const a=document.createElement('span');a.className='owner-icon';a.textContent=icon;const b=document.createElement('b');b.textContent=data[i];const c=document.createElement('small');c.textContent=label;e.append(a,b,c);stats.append(e);});
+ stats.dataset.ownerRendered='1';so.observe(stats,{childList:true});
+ }
+ const so=new MutationObserver(renderStats);renderStats();
+ const groups=[['Управление сервисом',[['Розыгрыши','♔','adminContestsBtn'],['Организаторы','♙','adminOwnerOrganizersBtn'],['Каналы','◉','adminOwnerChannelsBtn'],['Победители','☆','adminOwnerWinnersBtn'],['Акции','✧','adminOwnerPromotionsBtn'],['Реклама','◈','adminAdvertisingBtn'],['Финансы','▤','adminOwnerFinanceBtn'],['Аналитика','▥','adminOwnerAnalyticsBtn'],['Безопасность','◇','adminOwnerSecurityBtn'],['Чёрный список','⊘','adminOwnerBlocksBtn'],['Поддержка','ⓘ','adminOwnerSupportBtn'],['Модераторы','♙','adminOwnerModeratorsBtn']]],['Управление системой',[['ИИ-помощники','✧','adminOwnerAssistantsBtn'],['Состояние сервера','▣','adminSystemBtn'],['Резервные копии','▤','adminOwnerBackupsBtn'],['Технические работы','⚙','adminOwnerMaintenanceBtn'],['История действий','≡','adminOwnerHistoryBtn']]]];
+ function group(){
+ observer.disconnect();root.querySelectorAll('.admin-group-heading,.owner-placeholder').forEach(e=>e.remove());
+ const used=new Set();
+ for(const [name,items] of groups){const title=document.createElement('div');title.className='admin-group-heading';title.textContent=name;root.append(title);
+ for(const [label,icon,id] of items){let b=id&&document.getElementById(id);if(b){used.add(b);}else{b=document.createElement('button');b.type='button';b.disabled=true;b.className='owner-placeholder';b.title='Раздел пока не подключён';}
+ const i=document.createElement('span');i.className='owner-icon';i.textContent=icon;b.replaceChildren(i,document.createTextNode(label));root.append(b);}}
+ const remaining=Array.from(root.querySelectorAll('button:not(.owner-placeholder)')).filter(b=>!used.has(b));
+ if(remaining.length){const title=document.createElement('div');title.className='admin-group-heading';title.textContent='Доступные инструменты';root.append(title,...remaining);}
+ observer.observe(root,{childList:true});
+ }
+ const observer=new MutationObserver(group);group();
+})();
+</script>
+
+<style id="rg-preview-compact-v1">
+#modal:has(#modalContent > .modal-photo) .modalbox {
+    width: 100% !important;
+    max-width: 460px !important;
+    max-height: 85vh !important;
+    max-height: 85dvh !important;
+    box-sizing: border-box !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+}
+#modalContent:has(> .modal-photo) {
+    min-height: 0 !important;
+    overflow-y: auto !important;
+    flex: 1 1 auto !important;
+}
+#modalContent > img.modal-photo {
+    width: 100% !important;
+    height: 200px !important;
+    min-height: 0 !important;
+    max-height: 30vh !important;
+    aspect-ratio: auto !important;
+    object-fit: contain !important;
+    background: #101010 !important;
+    margin: 8px 0 !important;
+}
+#modalContent:has(> .modal-photo) p {
+    margin: 7px 0 !important;
+    overflow-wrap: anywhere !important;
+}
+</style>
+
+<style id="rg-unified-icons">
+.rg-ui-icon{display:inline-block;width:1.15em;height:1.15em;vertical-align:-.18em;color:#d4af37;flex-shrink:0;pointer-events:none}
+.nav button>span .rg-ui-icon,.owner-icon .rg-ui-icon{width:1.15em;height:1.15em}
+</style>
+<script id="rg-unified-icons-script">
+(function(){
+const paths={
+home:'M3 10 12 3l9 7v11h-6v-7H9v7H3z',
+gift:'M3 8h18v4H3z M5 12v9h14v-9 M12 8v13 M12 8C2 8 5 0 12 8c7-8 10 0 0 0',
+user:'M20 21v-2a7 7 0 0 0-7-7h-2a7 7 0 0 0-7 7v2 M16 6a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+bell:'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4',
+list:'M8 5h13 M8 12h13 M8 19h13 M3 5h1 M3 12h1 M3 19h1',
+shield:'M12 3 21 7v6c0 5-9 9-9 9s-9-4-9-9V7z M8 12l3 3 5-6',
+plus:'M12 5v14 M5 12h14 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+star:'m12 3 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z',
+trophy:'M7 3h10v8a5 5 0 0 1-10 0z M7 5H3v3a4 4 0 0 0 4 4 M17 5h4v3a4 4 0 0 1-4 4 M12 16v5 M7 21h10',
+info:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 11v6 M12 7h.01',
+check:'M4 12l5 5L20 6',
+close:'M5 5l14 14 M19 5 5 19',
+clock:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 6v6l4 2',
+money:'M3 5h18v14H3z M8 12h8 M12 8v8',
+chart:'M3 3v18h18 M7 16v-5 M12 16V7 M17 16V4',
+megaphone:'M3 9v6h5l11 5V4L8 9z M8 15l2 6',
+lock:'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3',
+settings:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2',
+search:'M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0 M15 15l6 6',
+arrow:'M19 12H5 M11 6l-6 6 6 6',
+ban:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M5 5l14 14',
+server:'M3 3h18v7H3z M3 14h18v7H3z M6 6h1 M6 17h1',
+spark:'M12 2l2 7 7 3-7 2-2 8-2-8-8-2 8-3z'
+};
+const map={ '⌂':'home','🏠':'home','⊕':'plus','➕':'plus','🎁':'gift','♔':'trophy','🏆':'trophy','🥇':'trophy','♟':'user','♙':'user','👤':'user','👥':'user','🔔':'bell','📋':'list','📄':'list','≡':'list','📢':'megaphone','🔐':'lock','🔒':'lock','🛡':'shield','⭐':'star','☆':'star','⚙':'settings','🔍':'search','🔎':'search','←':'arrow','⬅':'arrow','✕':'close','❌':'close','✅':'check','✓':'check','⏳':'clock','🕒':'clock','⚠':'info','ⓘ':'info','💬':'info','💰':'money','▤':'money','📊':'chart','▥':'chart','⊘':'ban','▣':'server','✧':'spark','✨':'spark','◉':'megaphone','◈':'megaphone','◇':'shield'};
+Object.assign(paths,{chat:'M3 4h18v13H9l-6 4z M7 9h10 M7 13h7',file:'M5 3h10l4 4v14H5z M14 3v5h5 M8 12h8 M8 16h8',eye:'M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7 M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',trash:'M3 6h18 M8 6V3h8v3 M6 6l1 15h10l1-15',edit:'M4 16L16 4l4 4L8 20H4z',refresh:'M20 8a8 8 0 1 0 0 8 M20 3v5h-5',image:'M3 3h18v18H3z M3 17l6-6 4 4 3-3 5 5',calendar:'M3 5h18v16H3z M7 2v6 M17 2v6 M3 10h18',robot:'M4 7h16v13H4z M12 3v4 M8 12h1 M15 12h1 M8 16h8',box:'M3 6l9-4 9 4v12l-9 4-9-4z M3 6l9 5 9-5 M12 11v11',dot:'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10',warn:'M12 3L2 21h20z M12 9v5 M12 17v1'});
+Object.assign(map,{'💬':'chat','🤖':'robot','🗑':'trash','🔄':'refresh','✏':'edit','✍':'edit','📅':'calendar','👁':'eye','👀':'eye','🖼':'image','📦':'box','🚚':'box','📜':'file','📝':'file','💾':'file','📄':'file','📣':'megaphone','⚠':'warn','🔴':'dot','🟢':'dot','🟡':'dot','🎉':'gift','🎟':'gift','💡':'spark','🔥':'spark','🚀':'spark','🤝':'user','📌':'info','❓':'info','🐞':'warn','📱':'server','📨':'chat','📤':'arrow','🆔':'file','🆕':'spark','🏁':'check','🎲':'box','✂':'edit','👑':'trophy'});
+const ns='http://www.w3.org/2000/svg';
+const colors={home:['#ff9b72','#b83a29'],gift:['#ffca65','#d94c30'],user:['#79c8ff','#3262cf'],bell:['#ffe18a','#c98a18'],list:['#8ccaff','#3567c0'],shield:['#8ee5ba','#248b68'],plus:['#9be875','#329c38'],star:['#ffe6a0','#d99a22'],trophy:['#ffe29a','#cb8414'],info:['#8bcaff','#3766bf'],check:['#a4ef80','#299d52'],close:['#ff9b91','#c63b42'],clock:['#b5baff','#6355bd'],money:['#a8e88d','#368c52'],chart:['#a8b8ff','#6252c7'],megaphone:['#ffab79','#d84c32'],lock:['#ffe09a','#bd8a2c'],settings:['#a6c8ed','#526b9a'],search:['#8adfff','#307bb9'],arrow:['#b6d7ff','#537bb8'],ban:['#ffaaa2','#c43c43'],server:['#a3c4e7','#4b658d'],spark:['#ffe5a0','#d58d23'],chat:['#8adfff','#367bbf'],file:['#d6e5ff','#6987b7'],eye:['#9bd6ff','#4d7bbd'],trash:['#ffaaa2','#c64b48'],edit:['#ffe0a0','#c98b2a'],refresh:['#9ce5bc','#358b73'],image:['#a5e5ad','#4b8db9'],calendar:['#ffa9a3','#c44c51'],robot:['#a9d8ff','#5677a9'],box:['#ffdc9c','#ad7133'],dot:['#a5d6ff','#497fb8'],warn:['#ffe19a','#d98b22']};
+let serial=0;
+const pictograms={home:'🏠',gift:'🎁',user:'👤',bell:'🔔',list:'📋',shield:'🛡️',plus:'➕',star:'⭐',trophy:'🏆',info:'ℹ️',check:'✅',close:'❌',clock:'⏰',money:'💰',chart:'📊',megaphone:'📣',lock:'🔒',settings:'⚙️',search:'🔍',arrow:'⬅️',ban:'🚫',server:'🖥️',spark:'✨',chat:'💬',file:'📄',eye:'👁️',trash:'🗑️',edit:'✏️',refresh:'🔄',image:'🖼️',calendar:'📅',robot:'🤖',box:'📦',dot:'🔵',warn:'⚠️'};
+function svg(key,ch){const e=document.createElement('span');e.className='rg-ui-icon rg-color-pictogram';e.setAttribute('aria-hidden','true');e.textContent=key==='dot'&&['🔴','🟢','🟡'].includes(ch)?ch:(pictograms[key]||'ℹ️');return e;}
+
+const selector='button,h1,h2,h3,h4,.owner-icon,.admin-status,.nav span,label,.badge,.notice,.admin-stat,.toast,.tab,.rg-ad-icon,.hero .stat small';
+function convert(el){if(el.closest('.rg-color-pictogram,svg,input,textarea,option,[contenteditable=true]'))return;const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);const nodes=[];while(w.nextNode())nodes.push(w.currentNode);for(const n of nodes){if(n.parentElement.closest('.rg-color-pictogram,svg,textarea,option,[contenteditable=true]'))continue;const t=n.nodeValue;const chars=Array.from(t);if(!chars.some(x=>map[x]))continue;const f=document.createDocumentFragment();let buf='';for(let i=0;i<chars.length;i++){const ch=chars[i];if(map[ch]){if(buf){f.append(buf);buf='';}f.append(svg(map[ch],ch));if(chars[i+1]==='️')i++;}else buf+=ch;}if(buf)f.append(buf);n.replaceWith(f);}}
+function scan(el){if(el.nodeType!==1)return;if(el.matches(selector))convert(el);el.querySelectorAll(selector).forEach(convert);}
+const commercial=document.querySelector('#rgCommercialBanner .rg-ad-icon');if(commercial)commercial.replaceChildren(svg('megaphone'));scan(document.body);
+const observer=new MutationObserver(records=>{observer.disconnect();for(const r of records){if(r.type==='characterData'){const el=r.target.parentElement?.closest(selector);if(el)convert(el);}else{const el=r.target.nodeType===1?r.target.closest(selector):null;if(el)convert(el);for(const n of r.addedNodes)scan(n);}}observer.observe(document.body,{childList:true,subtree:true,characterData:true});});
+observer.observe(document.body,{childList:true,subtree:true,characterData:true});
+})();
+</script>
+<style id="rg-admin-readable-v1">
+#adminWindow .modalbox.rg-admin-window-box{height:auto!important;min-height:0!important;max-height:calc(var(--rg-stable-h) - 24px)!important;padding:14px!important;width:min(calc(100vw - 22px),440px)!important;max-width:440px!important}
+#adminWindow #adminWindowTitle{font-size:19px!important;line-height:1.3!important;margin:0 0 12px!important;min-height:32px!important;padding-right:42px!important}
+#adminWindow #adminWindowContent{min-height:0!important;flex:0 1 auto!important;display:flex!important;flex-direction:column!important;gap:10px!important;padding:0 1px 3px!important;font-size:14px!important;line-height:1.45!important;overflow-y:auto!important;touch-action:pan-y!important}
+#adminWindowContent > p{margin:0!important;color:#c6c1b6!important;font-size:13px!important;line-height:1.5!important;overflow-wrap:anywhere}
+#adminWindowContent .admin-item{box-sizing:border-box!important;width:100%!important;min-width:0!important;padding:12px!important;margin:0!important;border-radius:12px!important;display:flex!important;flex-direction:column!important;gap:8px!important;overflow-wrap:anywhere}
+#adminWindowContent .admin-item h4{margin:0!important;font-size:15px!important;color:#e5cc91!important}
+#adminWindowContent .admin-item p{margin:0!important;font-size:13px!important;line-height:1.45!important}
+#adminWindowContent form{display:flex!important;flex-direction:column!important;gap:12px!important;width:100%!important;box-sizing:border-box!important}
+#adminWindowContent label{display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:5px!important;width:100%!important;min-width:0!important;margin:0!important;font-size:13px!important;font-weight:500!important;color:#e5cc91!important}
+#adminWindowContent label:has(input[type=checkbox]),#adminWindowContent label:has(input[type=radio]){flex-direction:row!important;align-items:center!important;gap:10px!important;min-height:40px!important}
+#adminWindowContent input:not([type=checkbox]):not([type=radio]),#adminWindowContent select,#adminWindowContent textarea{display:block!important;box-sizing:border-box!important;width:100%!important;min-width:0!important;max-width:100%!important;min-height:44px!important;margin:0!important;padding:10px 12px!important;border:1px solid #625233!important;border-radius:9px!important;background:#191919!important;color:#f5f2eb!important;font-size:16px!important;line-height:1.25!important;color-scheme:dark!important}
+#adminWindowContent textarea{min-height:84px!important;resize:vertical!important}
+#adminWindowContent input[type=checkbox],#adminWindowContent input[type=radio]{width:20px!important;height:20px!important;flex:0 0 20px!important;accent-color:#d4af37!important;margin:0!important}
+#adminWindowContent input:focus,#adminWindowContent textarea:focus,#adminWindowContent select:focus{outline:2px solid #b99a50!important;outline-offset:1px!important}
+#adminWindowContent button{box-sizing:border-box!important;min-height:44px!important;padding:9px 12px!important;border:1px solid #796338!important;border-radius:9px!important;font-size:13px!important;line-height:1.3!important;white-space:normal!important;color:#ead6a1!important;background:#211e17!important}
+#adminWindowContent form button[type=submit],#adminWindowContent > button.create-btn{width:100%!important;background:#d4af37!important;color:#17130a!important;font-weight:700!important}
+#adminWindowContent > button{width:100%!important}
+#adminWindowContent button:disabled{opacity:.55!important}
+#adminWindowContent .admin-buttons{display:flex!important;flex-wrap:wrap!important;gap:7px!important}
+#adminWindowContent .admin-buttons button{flex:1 1 100px!important}
+</style>
+
+<style id="rg-admin-compact-forms-v2">
+#adminWindow .modalbox.rg-admin-window-box{padding:12px!important;border-radius:16px!important}
+#adminWindow #adminWindowTitle{font-size:18px!important;margin-bottom:8px!important}
+#adminWindow #adminWindowContent{gap:8px!important;padding:0 2px 4px!important}
+#adminWindowContent > *{flex-shrink:0!important}
+#adminWindowContent > p{font-size:12px!important;line-height:1.35!important}
+#adminWindowContent form.admin-item{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px 10px!important;padding:0!important;border:0!important;background:transparent!important;box-shadow:none!important}
+#adminWindowContent form.admin-item > *{grid-column:1/-1}
+#adminWindowContent form.admin-item > label:has(input[name=price]),#adminWindowContent form.admin-item > label:has(input[name=region]),#adminWindowContent form.admin-item > label:has(input[name=starts_at]),#adminWindowContent form.admin-item > label:has(input[name=ends_at]){grid-column:auto}
+#adminWindowContent form.admin-item > label:has(input[name=price]){grid-row:2;grid-column:1}
+#adminWindowContent form.admin-item > label:has(input[name=region]){grid-row:2;grid-column:2}
+#adminWindowContent label{font-size:12px!important;gap:3px!important;color:#bfb49a!important}
+#adminWindowContent input:not([type=checkbox]):not([type=radio]),#adminWindowContent select,#adminWindowContent textarea{height:40px!important;min-height:40px!important;padding:7px 9px!important;border-color:#494237!important;border-radius:8px!important;font-size:14px!important;background:#1a1a1a!important}
+#adminWindowContent input[type=date]{font-size:12px!important;padding:6px!important}
+#adminWindowContent textarea{height:auto!important;min-height:64px!important}
+#adminWindowContent form button[type=submit]{margin:4px 0 0!important;min-height:42px!important;height:auto!important;background:#d4af37!important;color:#17130a!important;border-radius:9px!important}
+#adminWindowContent .admin-item:not(form){padding:10px!important;gap:5px!important}
+@media(max-width:300px){#adminWindowContent form.admin-item{grid-template-columns:1fr!important}#adminWindowContent form.admin-item > label:has(input){grid-row:auto!important;grid-column:1/-1!important}}
+</style>
+
+<style id="rg-commercial-banner-v1">
+#homeView .tabs{display:none!important}
+#homeView #rgCommercialBanner,#homeView #cityBanner{box-sizing:border-box!important;width:100%!important;min-height:64px!important;height:64px!important;max-height:64px!important;flex-shrink:0!important;margin:0 0 7px!important;overflow:hidden!important}
+#homeView #rgCommercialBanner .rg-ad-icon{color:#d4af37!important}
+#homeView #rgCatalogSearch{display:flex!important;align-items:center!important;gap:6px!important}
+#homeView #rgCatalogSearch #search{flex:1 1 0!important;width:0!important;min-width:0!important;margin:0!important}
+#homeView #rgCatalogSort{flex:0 0 112px!important;width:112px!important;min-width:0!important;height:38px!important;margin:0!important;padding:5px 7px!important;font-size:12px!important;background:#191919!important;color:#e5cc91!important;border:1px solid #625233!important;border-radius:9px!important}
+#homeView #rgCommercialBanner .rg-ad-copy,#homeView #cityBanner .rg-ad-copy{min-width:0!important}
+#homeView #rgCommercialBanner .rg-ad-copy span,#homeView #cityBanner .rg-ad-copy span{display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden!important}
+</style>
+
+
+<style id="rg-home-spacing-v2">
+#homeView #rgCommercialBanner,#homeView #cityBanner,#homeView #rgCatalogSearch{margin:0 0 7px!important}
+#homeView #rgCatalogSearch{padding:0!important;gap:0!important;min-height:38px!important}
+#homeView #rgCatalogSearch #search{width:100%!important;flex:1 1 100%!important;max-width:none!important;margin:0!important;box-sizing:border-box!important}
+#homeView #rgCommercialBanner,#homeView #cityBanner{height:64px!important;min-height:64px!important;max-height:64px!important}
+#homeView #rgCommercialBanner .rg-ad-copy b{font-size:13px!important;color:#e5cc91!important}
+#homeView #rgCommercialBanner .rg-ad-copy span{font-size:11px!important;color:#c6c1b6!important}
+</style>
+<style id="rg-colored-icons-v1">.rg-ui-icon{color:inherit!important;filter:drop-shadow(0 1px 1px #0005)} .rg-ad-icon .rg-ui-icon{width:26px!important;height:26px!important}.nav .rg-ui-icon{width:23px!important;height:23px!important}.owner-icon .rg-ui-icon{width:21px!important;height:21px!important}</style>
+<style id="rg-native-color-icons-v2">.rg-color-pictogram{font-family:"Noto Color Emoji","Apple Color Emoji","Segoe UI Emoji",sans-serif!important;font-weight:400!important;font-style:normal!important;line-height:1!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;filter:none!important;background:none!important;border:0!important;box-shadow:none!important;font-size:1.15em!important}.nav .rg-color-pictogram,.rg-ad-icon .rg-color-pictogram{font-size:23px!important}.owner-icon .rg-color-pictogram{font-size:21px!important}</style>
 </body>
 </html>

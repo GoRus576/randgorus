@@ -282,6 +282,10 @@ export function initializeDatabase(db) {
   ensureColumn(db, 'giveaway_draws', 'draw_material_hash', "TEXT DEFAULT ''");
   ensureColumn(db, 'giveaway_draws', 'algorithm', "TEXT DEFAULT ''");
   ensureColumn(db, 'giveaway_draws', 'protocol_version', 'INTEGER DEFAULT 1');
+  ensureColumn(db, 'giveaway_draws', 'bonus_weights_json', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, 'giveaway_draws', 'bonus_weights_hash', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, 'giveaway_draws', 'total_ticket_count', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'giveaway_draws', 'eligible_ticket_count', 'INTEGER NOT NULL DEFAULT 0');
 
   ensureColumn(db, 'giveaway_winners', 'winner_name', "TEXT DEFAULT ''");
   ensureColumn(db, 'giveaway_winners', 'winner_profile_url', "TEXT DEFAULT ''");

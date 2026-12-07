@@ -1,4 +1,16 @@
 (function(){
+  // Shared text-only notifications, available before the application scripts run.
+  let noticeTimer;
+  window.showNotice = function(message){
+    const box=document.getElementById('notice');
+    if(!box)return;
+    clearTimeout(noticeTimer);
+    box.setAttribute('role','status');
+    box.setAttribute('aria-live','polite');
+    box.textContent=String(message??'');
+    box.style.display='block';
+    noticeTimer=setTimeout(()=>{box.style.display='none';},3000);
+  };
   const nativeFetch = window.fetch.bind(window);
   window.rgNativeFetch = nativeFetch;
   window.RG_AUTH_TOKEN = sessionStorage.getItem('rg_auth_token') || '';
@@ -60,7 +72,8 @@
   window.fetch=async function(input,init={}){
     const url=typeof input==='string'?input:(input?.url||'');
     const localApi=typeof url==='string' && (url.startsWith('/api/') || url.startsWith(location.origin+'/api/'));
-    const authApi=typeof url==='string' && url.includes('/api/auth/');
+    const authPath=localApi?new URL(url,location.origin).pathname:'';
+    const authApi=['/api/auth/max','/api/auth/admin-code'].includes(authPath);
     if(localApi && !authApi){
       await window.rgAuthReady;
       const headers=new Headers(init.headers || (typeof input!=='string' ? input.headers : undefined) || {});

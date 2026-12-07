@@ -12,11 +12,13 @@ export function applyDatabaseInvariants(db) {
     'trg_giveaway_terms_lock',
     'trg_giveaway_no_delete_history',
     'trg_participant_valid_insert',
+    'trg_participant_identity_immutable',
     'trg_finished_giveaway_immutable',
     'trg_draw_commitment_lock',
     'trg_winner_valid_insert',
     'trg_draw_valid_insert',
     'trg_participant_no_delete_after_draw',
+    'trg_winner_no_insert_after_draw',
     'trg_participant_no_update_after_draw',
     'trg_winner_no_update_after_finish',
     'trg_winner_no_delete_after_finish',
@@ -139,6 +141,7 @@ export function applyDatabaseInvariants(db) {
           SELECT 1 FROM giveaways g
           WHERE g.id=NEW.giveaway_id
             AND g.status='active'
+            AND datetime(g.end_date||' '||g.end_time,'-180 minutes')>datetime('now')
             AND COALESCE(g.organizer_id,'')<>COALESCE(NEW.user_id,'')
         )
       BEGIN SELECT RAISE(ABORT,'participant_not_allowed'); END;
@@ -204,16 +207,27 @@ export function applyDatabaseInvariants(db) {
         OR NEW.eligible_participants_count<0
         OR NEW.ineligible_participants_count<0
         OR NEW.eligibility_verified<>1
-        OR NEW.protocol_version NOT IN (1,2)
-        OR (NEW.protocol_version=2 AND (
+        OR NEW.protocol_version NOT IN (1,2,3)
+        OR (NEW.protocol_version IN (2,3) AND (
           length(COALESCE(NEW.draw_seed_reveal,''))<>64
           OR length(COALESCE(NEW.draw_commitment,''))<>64
           OR length(COALESCE(NEW.draw_randomness_hash,''))<>64
           OR length(COALESCE(NEW.draw_material_hash,''))<>64
-          OR COALESCE(NEW.algorithm,'')<>'hmac-sha256-fisher-yates-v2'
+          OR COALESCE(NEW.algorithm,'')<>CASE NEW.protocol_version WHEN 3 THEN 'hmac-sha256-weighted-without-replacement-v3' ELSE 'hmac-sha256-fisher-yates-v2' END
           OR COALESCE(NEW.draw_commitment,'')<>COALESCE((SELECT g.draw_seed_commitment FROM giveaways g WHERE g.id=NEW.giveaway_id),'')
-          OR COALESCE((SELECT g.draw_protocol_version FROM giveaways g WHERE g.id=NEW.giveaway_id),1)<>2
+          OR COALESCE((SELECT g.draw_protocol_version FROM giveaways g WHERE g.id=NEW.giveaway_id),1)<>NEW.protocol_version
         ))
+        OR (COALESCE((SELECT g.draw_protocol_version FROM giveaways g WHERE g.id=NEW.giveaway_id),1)=3 AND NEW.protocol_version<>3)
+        OR (NEW.protocol_version=3 AND (CASE WHEN json_valid(NEW.bonus_weights_json)=0 THEN 1 ELSE (
+          length(NEW.bonus_weights_hash)<>64 OR json_type(NEW.bonus_weights_json)<>'array'
+          OR json_array_length(NEW.bonus_weights_json)<>NEW.participants_count
+          OR (SELECT COUNT(DISTINCT json_extract(j.value,'$[0]')) FROM json_each(NEW.bonus_weights_json) j)<>NEW.participants_count
+          OR EXISTS(SELECT 1 FROM json_each(NEW.bonus_weights_json) j WHERE json_type(j.value)<>'array' OR json_array_length(j.value)<>3 OR json_type(j.value,'$[0]')<>'text' OR json_type(j.value,'$[1]')<>'integer' OR json_extract(j.value,'$[1]') NOT BETWEEN 1 AND 201 OR json_type(j.value,'$[2]')<>'integer' OR json_extract(j.value,'$[2]') NOT IN (0,1) OR NOT EXISTS(SELECT 1 FROM giveaway_participants p WHERE p.giveaway_id=NEW.giveaway_id AND p.user_id=json_extract(j.value,'$[0]') AND p.eligible_at_draw=json_extract(j.value,'$[2]')))
+          OR EXISTS(SELECT 1 FROM json_each(NEW.bonus_weights_json) j WHERE json_extract(j.value,'$[1]')<>1+(SELECT COALESCE(SUM(a.amount),0) FROM rg_bonus_awards a WHERE a.giveaway_id=NEW.giveaway_id AND a.user_id=json_extract(j.value,'$[0]')))
+          OR NEW.eligible_participants_count<>(SELECT COUNT(*) FROM json_each(NEW.bonus_weights_json) j WHERE json_extract(j.value,'$[2]')=1)
+          OR NEW.total_ticket_count<>(SELECT COALESCE(SUM(json_extract(j.value,'$[1]')),0) FROM json_each(NEW.bonus_weights_json) j)
+          OR NEW.eligible_ticket_count<>(SELECT COALESCE(SUM(CASE WHEN json_extract(j.value,'$[2]')=1 THEN json_extract(j.value,'$[1]') ELSE 0 END),0) FROM json_each(NEW.bonus_weights_json) j)
+        ) END))
         OR NEW.eligible_participants_count+NEW.ineligible_participants_count<>NEW.participants_count
         OR NEW.participants_count<>(SELECT COUNT(*) FROM giveaway_participants p WHERE p.giveaway_id=NEW.giveaway_id)
         OR json_valid(COALESCE(NEW.winners_json,''))<>1
@@ -228,13 +242,20 @@ export function applyDatabaseInvariants(db) {
         )
       BEGIN SELECT RAISE(ABORT,'invalid_draw_record'); END;
 
+      CREATE TRIGGER trg_participant_identity_immutable BEFORE UPDATE OF id,giveaway_id,user_id,created_at ON giveaway_participants
+      WHEN NEW.id IS NOT OLD.id OR NEW.giveaway_id IS NOT OLD.giveaway_id OR NEW.user_id IS NOT OLD.user_id OR NEW.created_at IS NOT OLD.created_at
+      BEGIN SELECT RAISE(ABORT,'participant_identity_immutable'); END;
+
       CREATE TRIGGER trg_participant_no_delete_after_draw BEFORE DELETE ON giveaway_participants
-      WHEN EXISTS(SELECT 1 FROM giveaway_draws d WHERE d.giveaway_id=OLD.giveaway_id)
       BEGIN SELECT RAISE(ABORT,'participant_history_locked'); END;
 
       CREATE TRIGGER trg_participant_no_update_after_draw BEFORE UPDATE ON giveaway_participants
       WHEN EXISTS(SELECT 1 FROM giveaway_draws d WHERE d.giveaway_id=OLD.giveaway_id)
       BEGIN SELECT RAISE(ABORT,'participant_history_locked'); END;
+
+      CREATE TRIGGER trg_winner_no_insert_after_draw BEFORE INSERT ON giveaway_winners
+      WHEN EXISTS(SELECT 1 FROM giveaway_draws d WHERE d.giveaway_id=NEW.giveaway_id)
+      BEGIN SELECT RAISE(ABORT,'winner_history_locked'); END;
 
       CREATE TRIGGER trg_winner_no_update_after_finish BEFORE UPDATE ON giveaway_winners
       BEGIN SELECT RAISE(ABORT,'winner_history_locked'); END;
@@ -278,7 +299,7 @@ export function applyDatabaseInvariants(db) {
         OR length(COALESCE(NEW.message,''))=0
         OR length(NEW.message)>12000
         OR NEW.format NOT IN ('html','plain')
-        OR NEW.status NOT IN ('pending','sending','sent','failed')
+        OR NEW.status NOT IN ('pending','sending','sent','failed','uncertain','dismissed')
         OR NEW.attempts<0
         OR NEW.next_attempt_at<0
       BEGIN SELECT RAISE(ABORT,'invalid_notification_outbox'); END;
@@ -290,7 +311,7 @@ export function applyDatabaseInvariants(db) {
         OR length(COALESCE(NEW.message,''))=0
         OR length(NEW.message)>12000
         OR NEW.format NOT IN ('html','plain')
-        OR NEW.status NOT IN ('pending','sending','sent','failed')
+        OR NEW.status NOT IN ('pending','sending','sent','failed','uncertain','dismissed')
         OR NEW.attempts<0
         OR NEW.next_attempt_at<0
       BEGIN SELECT RAISE(ABORT,'invalid_notification_outbox'); END;
