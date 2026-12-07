@@ -397,6 +397,49 @@
     try{const r=await fetch('/api/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();if(!r.ok)throw Error(d.error||'Не удалось сохранить профиль');await loadProfile();const edit=document.getElementById('profileEdit');if(edit)edit.style.display='none';showNotice('Профиль сохранён ✓');}catch(err){showNotice(err.message||'Ошибка сохранения');}
   };
 
+  let extraCreateRows=[],extraCreateSelected=new Map(),extraCreateLimit=0,extraCreatePrice=null,extraCreateGeneration=0,extraCreateReady=false;
+  function paintExtraCreate(){
+    const wrap=document.getElementById('rgCreateChannelWrap');if(!wrap)return;
+    let box=document.getElementById('rgCreateExtraChannels');
+    if(!box){box=document.createElement('div');box.id='rgCreateExtraChannels';box.className='admin-item';wrap.append(box);}
+    box.replaceChildren();
+    const add=(t,tag='p')=>{const n=document.createElement(tag);n.textContent=t;box.append(n);return n;};
+    add('Дополнительные каналы MAX','b');
+    add('Основной канал — бесплатно. Дополнительные условия сохраняются как черновик, без оплаты и публикации.','small');
+    if(!extraCreateReady){add('Проверяем тестовый лимит…','small');return;}
+    const main=String(document.getElementById('cchannel')?.value||'');
+    const options=extraCreateRows.filter(r=>r.link!==main);
+    const total=add('','small');
+    const repaintTotal=()=>{const clear=box.querySelector('[data-extra-clear]');if(clear)clear.disabled=!extraCreateSelected.size;total.textContent='Выбрано '+extraCreateSelected.size+' из '+extraCreateLimit+(extraCreatePrice==null?' · цена не назначена':' · '+(extraCreatePrice*extraCreateSelected.size/100).toLocaleString('ru-RU')+' ₽ (без списания)');};
+    for(const row of options){
+      const label=add('','label');label.style.cssText='display:flex;align-items:center;gap:8px;white-space:normal';
+      const input=document.createElement('input');input.type='checkbox';input.style.cssText='width:20px!important;height:20px!important;flex:0 0 20px;margin:0!important';input.value=String(row.chat_id);input.checked=extraCreateSelected.has(row.chat_id);input.disabled=!extraCreateLimit&&!input.checked;
+      const name=document.createElement('span');name.textContent=row.title||row.link;label.append(input,name);
+      input.onchange=()=>{if(input.checked&&extraCreateSelected.size>=extraCreateLimit){input.checked=false;showNotice('Лимит дополнительных каналов исчерпан');return;}if(input.checked)extraCreateSelected.set(row.chat_id,row);else extraCreateSelected.delete(row.chat_id);window.rgInvalidateCreateRequestKey();repaintTotal();};
+    }
+    const stale=[...extraCreateSelected.values()].filter(r=>!options.some(x=>x.chat_id===r.chat_id&&x.link===r.link));
+    if(stale.length)add('Выбранный канал изменился или совпадает с основным. Очистите выбор и выберите каналы заново.','small');
+    if(!extraCreateLimit)add('Тестовый лимит выдаёт владелец сервиса.','small');
+    if(!options.length)add('Нет других подключённых каналов.','small');
+    {const clear=add('Очистить дополнительные каналы','button');clear.type='button';clear.dataset.extraClear='1';clear.className='secondary';clear.onclick=()=>{extraCreateSelected.clear();window.rgInvalidateCreateRequestKey();paintExtraCreate();};}
+    repaintTotal();
+  }
+  window.rgExtraCreatePreview=()=>[...extraCreateSelected.values()].map(r=>r.title||r.link);
+  window.rgExtraCreatePayload=()=>{
+    if(!extraCreateSelected.size)return {};
+    const main=document.getElementById('cchannel')?.value;
+    if(!extraCreateReady||extraCreateSelected.size>extraCreateLimit||[...extraCreateSelected.values()].some(r=>r.link===main||!extraCreateRows.some(x=>x.chat_id===r.chat_id&&x.link===r.link)))throw Error('Проверьте выбранные дополнительные каналы и тестовый лимит');
+    if(!confirm('Сохранить заявку с дополнительными каналами как черновик? Публикация пока заблокирована. Оплата не списывается.'))throw Error('Отправка отменена');
+    return {extra_channel_ids:[...extraCreateSelected.keys()],extra_channels_draft_confirmed:true};
+  };
+  async function loadExtraCreate(rows){
+    extraCreateRows=rows.filter(r=>Number.isSafeInteger(r.chat_id)&&r.chat_id!==0&&r.link);
+    const g=++extraCreateGeneration;extraCreateReady=false;paintExtraCreate();
+    try{const r=await fetch('/api/organizer/extra-channel-drafts',{cache:'no-store'});const d=await r.json();if(g!==extraCreateGeneration)return;extraCreateLimit=r.ok?Number(d.create_slot_limit||0):0;extraCreatePrice=r.ok?d.price_kopecks:null;}
+    catch{if(g!==extraCreateGeneration)return;extraCreateLimit=0;extraCreatePrice=null;}
+    if(g===extraCreateGeneration){extraCreateReady=true;paintExtraCreate();}
+  }
+
   window.rgChooseCreateChannel=function(link){
     const input=document.getElementById('cchannel');
     if(input)input.value=String(link||'');
@@ -407,6 +450,7 @@
       if(mark)mark.textContent=active?'✅ Выбран':'Нажмите, чтобы выбрать';
     });
     window.rgInvalidateCreateRequestKey();
+    paintExtraCreate();
   };
 
   function rgRenderCreateChannelList(rows){
@@ -437,6 +481,7 @@
     try{
       const r=await fetch('/api/channels',{cache:'no-store'}),rows=await r.json();if(!r.ok)throw Error(rows.error||'Ошибка');
       rgRenderCreateChannelList(rows);
+      void loadExtraCreate(rows);
       return rows;
     }catch{return[];}
   }
@@ -468,7 +513,7 @@
       if(!date||!time)return showNotice('Укажите дату и время окончания');
       if(!Number.isInteger(winners)||winners<1||winners>100)return showNotice('Количество победителей: от 1 до 100');
       const createKey=rgEnsureCreateRequestKey();
-      const body={title,prize,description,delivery_type:delivery,channel_url:channel,end_date:date,end_time:time,winners_count:winners,image_url:image,create_request_key:createKey,winner_mode:document.querySelector('input[name="winnerMode"]:checked')?.value||'auto',timezone_offset:180};
+      const body={...window.rgExtraCreatePayload(),title,prize,description,delivery_type:delivery,channel_url:channel,end_date:date,end_time:time,winners_count:winners,image_url:image,create_request_key:createKey,winner_mode:document.querySelector('input[name="winnerMode"]:checked')?.value||'auto',timezone_offset:180};
       rgCreateBusy=true;
       if(submit){submit.disabled=true;submit.textContent='⏳ ОТПРАВЛЯЮ…';}
       const r=await fetch('/api/giveaways',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -2628,6 +2673,10 @@ window.loadAdminAdvertising=async function(){
   const p=document.getElementById('adminWindowContent');try{
    const d=await request('/api/admin/extra-channel-drafts');if(p.dataset.loader!=='loadOwnerExtraChannelDrafts')return;p.replaceChildren();add(p,'Дополнительные каналы MAX','h3');add(p,'Тестовые лимиты для заявок на модерации. Оплата и многоканальная публикация выключены. При сохранении дополнительных каналов публикация заявки блокируется до удаления черновика.');
    add(p,d.price_kopecks==null?'Цена пока не назначена.':'Черновая цена за канал: '+(d.price_kopecks/100).toLocaleString('ru-RU')+' ₽');
+   const f=add(p,'','div');f.className='admin-item';add(f,'Разрешение на создание одной заявки','h4');
+   const uid=field(f,'MAX ID организатора','text',''),limit=field(f,'Дополнительных каналов (1–3)','number',1),why=field(f,'Причина выдачи','text','');limit.min=1;limit.max=3;uid.inputMode='numeric';
+   button(f,'Выдать разрешение на создание',async()=>{if(!confirm('Разрешить сохранить одну новую заявку с дополнительными каналами без оплаты?'))return;await request('/api/admin/extra-channel-create-permit',{user_id:uid.value.trim(),slot_limit:Number(limit.value),reason:why.value,confirmed:true});await window.loadOwnerExtraChannelDrafts();});
+   for(const r of d.permits||[]){const c=add(p,'','div');c.className='admin-item';add(c,'MAX ID '+r.organizer_id+' · лимит '+r.slot_limit);add(c,r.reason);button(c,'Отозвать разрешение',async()=>{if(!confirm('Отозвать неиспользованное разрешение?'))return;await request('/api/admin/extra-channel-create-permit',{user_id:r.organizer_id,revoke:true,confirmed:true});await window.loadOwnerExtraChannelDrafts();});}
    if(!d.rows.length)add(p,'Нет заявок на модерации без участников.');
    for(const g of d.rows){const c=add(p,'','div');c.className='admin-item';add(c,g.title+' · №'+g.id,'h4');add(c,'MAX ID организатора: '+g.organizer_id);const n=field(c,'Тестовый лимит (1–3)','number',g.slot_limit||1);n.min=1;n.max=3;const reason=field(c,'Причина','text',g.reason||'');reason.maxLength=300;
     add(c,'Выбрано: '+g.selected.length);for(const x of g.selected)add(c,x.title+' — '+x.link);button(c,'Выдать / изменить тестовый лимит',async()=>{if(!confirm('Выдать тестовый лимит без оплаты?'))return;await request('/api/admin/extra-channel-drafts/'+g.id+'/grant',{slot_limit:Number(n.value),reason:reason.value,confirmed:true});await window.loadOwnerExtraChannelDrafts();});

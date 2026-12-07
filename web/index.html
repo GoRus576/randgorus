@@ -1391,6 +1391,7 @@ input:focus,textarea:focus,select:focus{border-color:#d4af37!important;box-shado
         '<p>🎁 <b>'+esc(data.title)+'</b></p>'+ 
         '<p>🏆 Приз: '+esc(data.prize)+'</p>'+ 
         '<p>📢 Канал: '+esc(selectedChannelTitle(data.channel))+'</p>'+ 
+        (window.rgExtraCreatePreview?.().length?'<p>Дополнительные каналы (черновик): '+window.rgExtraCreatePreview().map(esc).join(', ')+'</p>':'')+ 
         '<p>🚚 Получение: '+esc(data.deliveryText)+'</p>'+ 
         '<p>👑 Победителей: '+data.winners+'</p>'+ 
         '<p>📅 Окончание: '+esc(data.date)+' '+esc(data.time)+' МСК</p>'+ 
@@ -1410,6 +1411,7 @@ input:focus,textarea:focus,select:focus{border-color:#d4af37!important;box-shado
       if(error)return notice(error);
       const key=(typeof window.rgEnsureCreateRequestKey==='function') ? window.rgEnsureCreateRequestKey() : (crypto?.randomUUID?.() || String(Date.now()));
       const body={
+        ...(window.rgExtraCreatePayload?.()||{}),
         title:data.title,
         prize:data.prize,
         description:data.description,

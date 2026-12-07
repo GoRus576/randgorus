@@ -1268,10 +1268,15 @@ app.post('/api/giveaways', async (req, res) => {
     return res.status(428).json({ error: 'Перед созданием розыгрыша примите актуальные правила и условия для организаторов', legal_version: LEGAL_VERSION });
   }
   const b = req.body || {};
+  const extraIds=b.extra_channel_ids===undefined?[]:b.extra_channel_ids;
+  if(!Array.isArray(extraIds)||extraIds.length>3||extraIds.some(id=>!Number.isSafeInteger(id)||id===0)||new Set(extraIds).size!==extraIds.length)return res.status(400).json({error:'Некорректные дополнительные каналы'});
+  if(extraIds.length&&b.extra_channels_draft_confirmed!==true)return res.status(400).json({error:'Подтвердите сохранение дополнительных каналов без публикации'});
   const createRequestKey = String(b.create_request_key || '').trim().toLowerCase();
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(createRequestKey)) return res.status(400).json({ error: 'Некорректный идентификатор запроса создания' });
   const alreadyCreated = db.prepare('SELECT id,status FROM giveaways WHERE organizer_id=? AND create_request_key=? LIMIT 1').get(s.userId, createRequestKey);
   if (alreadyCreated) return res.json({ success: true, id: Number(alreadyCreated.id), status: String(alreadyCreated.status), idempotent: true });
+  if(extraIds.length&&!extraChannelDrafts.permit(s.userId))return res.status(403).json({error:'Тестовый лимит на создание не выдан'});
+  if(extraIds.length>(extraChannelDrafts.permit(s.userId)?.slot_limit||0))return res.status(409).json({error:'Лимит дополнительных каналов превышен'});
   const paused=maintenance.active('create');if(paused)return res.status(503).json({error:'Создание розыгрышей временно недоступно: '+paused.reason,maintenance:true});
   const title = String(b.title || '').trim(), prize = String(b.prize || '').trim(), description = String(b.description || '').trim();
   if (!title || !prize || !description) return res.status(400).json({ error: 'Заполните название, приз и условия' });
@@ -1305,21 +1310,26 @@ app.post('/api/giveaways', async (req, res) => {
   let channel;
   try { channel = await connectedChannelFor(s.userId, channelUrl); } catch { channel = null; }
   if (!channel) return res.status(400).json({ error: 'Канал не подключён. Добавьте бота RandGoRus в этот канал администратором и повторите' });
+  if(extraIds.length)try{extraChannelDrafts.checkCreate(s.userId,extraIds,{chat_id:channel.chat_id,link:channelUrl});}catch(e){return res.status(e.status||400).json({error:e.message});}
   let giveawayId = 0, storedImage = null;
   try {
+    db.transaction(()=>{
     const r = db.prepare(`INSERT INTO giveaways(title,description,prize,start_date,end_date,end_time,winners_count,status,delivery_type,image_url,image_token,channel_url,channel_chat_id,organizer_id,winner_mode,timezone_offset,create_request_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       title, description, prize, new Date().toISOString().slice(0, 10), endDate, endTime, winners, 'pending', delivery, '', '', channelUrl, Number(channel.chat_id), s.userId, mode, tz, createRequestKey
     );
     giveawayId = Number(r.lastInsertRowid);
     storedImage = savePrizeImage(giveawayId, decodedImage);
     db.prepare("UPDATE giveaways SET image_url=?,image_path=?,image_mime=?,image_ai_version=?,image_ai_processed_at=datetime('now') WHERE id=?").run(storedImage.publicUrl, storedImage.filename, storedImage.mime, 'manual-crop-v1', giveawayId);
+    extraChannelDrafts.attachCreate(giveawayId,s.userId,extraIds);
+    }).immediate();
   } catch (e) {
     if (!giveawayId) {
       const existing = db.prepare('SELECT id,status FROM giveaways WHERE organizer_id=? AND create_request_key=? LIMIT 1').get(s.userId, createRequestKey);
       if (existing) return res.json({ success: true, id: Number(existing.id), status: String(existing.status), idempotent: true });
     }
     if (storedImage?.filename) removePrizeImage(storedImage.filename);
-    if (giveawayId) db.prepare("DELETE FROM giveaways WHERE id=? AND status='pending' AND organizer_id=? AND create_request_key=?").run(giveawayId, s.userId, createRequestKey);
+    // The creation transaction has already rolled back; never delete another request's row.
+    if(e.status)return res.status(e.status).json({error:e.message});
     if(String(e.message).includes('RG_BLOCKED'))return res.status(409).json({error:'Организатор или канал ограничен администратором'});
     if(String(e.message).includes('RG_MAINTENANCE_CREATE'))return res.status(503).json({error:'Создание розыгрышей временно недоступно',maintenance:true});
     console.error('Create giveaway image storage:', e);
@@ -2480,7 +2490,11 @@ app.post('/api/organizer/analytics',(req,res)=>{
 const extraChannelDrafts=createExtraChannelDrafts(db);
 const extraChannelPrice=()=>finance.tariffs().find(t=>t.title==='Дополнительный канал MAX'&&t.kind==='organizer'&&!t.archived_at)?.price_kopecks??null;
 app.get('/api/admin/extra-channel-drafts',(req,res)=>{
- if(!requireAdmin(req,res))return;res.setHeader('Cache-Control','no-store');res.json({rows:extraChannelDrafts.list(),activation_enabled:false,price_kopecks:extraChannelPrice()});
+ if(!requireAdmin(req,res))return;res.setHeader('Cache-Control','no-store');res.json({rows:extraChannelDrafts.list(),permits:extraChannelDrafts.permits(),activation_enabled:false,price_kopecks:extraChannelPrice()});
+});
+app.post('/api/admin/extra-channel-create-permit',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;if(req.body?.confirmed!==true)return res.status(400).json({error:'Подтвердите действие'});
+ try{const b=req.body;db.transaction(()=>{if(b.revoke===true)extraChannelDrafts.revokeCreate(b.user_id);else extraChannelDrafts.grantCreate(b.user_id,b.slot_limit,b.reason,a.userId);moderators.audit(a.userId,String(b.user_id),b.revoke===true?'extra_create_revoke':'extra_create_grant');}).immediate();res.json({success:true});}catch(e){financeError(res,e);}
 });
 app.post('/api/admin/extra-channel-drafts/:id/grant',(req,res)=>{
  const a=requireAdmin(req,res);if(!a)return;if(req.body?.confirmed!==true)return res.status(400).json({error:'Подтвердите тестовый лимит'});
@@ -2491,7 +2505,7 @@ app.post('/api/admin/extra-channel-drafts/:id/revoke',(req,res)=>{
  try{const id=Number(req.params.id);db.transaction(()=>{extraChannelDrafts.revoke(id);moderators.audit(a.userId,String(id),'extra_channel_test_limit_revoke');}).immediate();res.json({success:true});}catch(e){financeError(res,e);}
 });
 app.get('/api/organizer/extra-channel-drafts',(req,res)=>{
- const a=requireUser(req,res);if(!a)return;res.setHeader('Cache-Control','no-store');res.json({...extraChannelDrafts.forUser(a.userId),price_kopecks:extraChannelPrice()});
+ const a=requireUser(req,res);if(!a)return;res.setHeader('Cache-Control','no-store');res.json({...extraChannelDrafts.forUser(a.userId),create_slot_limit:extraChannelDrafts.permit(a.userId)?.slot_limit||0,price_kopecks:extraChannelPrice()});
 });
 app.post('/api/organizer/extra-channel-drafts/:id',(req,res)=>{
  const a=requireUser(req,res);if(!a)return;

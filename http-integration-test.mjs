@@ -18,7 +18,15 @@ await new Promise(r=>portServer.listen(0,'127.0.0.1',r));
 const port=portServer.address().port;
 await new Promise(r=>portServer.close(r));
 const blocker=path.join(work,'block-network.mjs');
-await writeFile(blocker,"globalThis.fetch=async()=>{throw new Error('External requests disabled in integration test')};\n");
+await writeFile(blocker,String.raw`globalThis.fetch=async(input,init)=>{
+ const u=new URL(String(input)),m=u.pathname.match(/^\/chats\/(-771|-772|-773)(\/members(?:\/me)?)?$/);
+ if(m&&init?.method==='GET'){
+  const id=Number(m[1]),link='https://max.ru/qa-create-'+Math.abs(id);
+  const body=!m[2]?{type:'channel',owner_id:100,title:'QA channel '+id,link}:m[2]==='/members/me'?{is_admin:true}:{members:[{user_id:100,is_owner:true}]};
+  return new Response(JSON.stringify(body),{status:200,headers:{'Content-Type':'application/json'}});
+ }
+ throw new Error('External requests disabled in integration test');
+};`);
 const child=spawn(process.execPath,['--import',pathToFileURL(blocker).href,'web/server.js'],{env:{PATH:process.env.PATH||'/usr/bin:/bin',HOME:work,RG_PORT:String(port),RG_DB_PATH:path.join(work,'qa.db'),RG_PRIZE_IMAGE_DIR:path.join(work,'images'),RG_BACKUP_STATUS_FILE:path.join(work,'backup.json'),ADMIN_ID:'100',MAX_TOKEN:synthetic,RG_TEST_CHANNEL_ID:''},stdio:['ignore','pipe','pipe']});
 let log='',count=0;
 child.stdout.on('data',d=>log+=d);
@@ -226,6 +234,31 @@ try{
  assert.equal((await call('/api/advertising/catalog',200,owner)).ad.id,catalog.id);
  await call('/api/admin/advertising/'+catalog.id+'/archive',200,owner,{});
  assert.equal((await call('/api/advertising/catalog',200,owner)).ad,null);
+ // Test the actual create route against isolated MAX fixtures, never the live API.
+ const cf=new Database(path.join(work,'qa.db'));
+ try{const ins=cf.prepare("INSERT INTO channels(chat_id,owner_user_id,title,link,normalized_link,is_channel,bot_is_admin,active) VALUES(?,?,?,?,?,1,1,1)");
+ for(const id of [-771,-772,-773])ins.run(id,'100','QA create '+id,'https://max.ru/qa-create-'+Math.abs(id),'max.ru/qa-create-'+Math.abs(id));
+ }finally{cf.close();}
+ const legalOwner=await call('/api/legal/status',200,owner);
+ await call('/api/legal/accept',200,owner,{version:legalOwner.version,documents:['agreement','privacy','giveaway-rules','organizer-terms']});
+ const createBody={title:'QA create extra',prize:'QA prize',description:'QA terms',delivery_type:'Доставка',channel_url:'https://max.ru/qa-create-771',end_date:'2099-01-01',end_time:'12:00',winners_count:1,image_url:creative.image,create_request_key:crypto.randomUUID(),winner_mode:'auto',timezone_offset:180,extra_channel_ids:[-772],extra_channels_draft_confirmed:true};
+ await call('/api/admin/extra-channel-create-permit',401,null,{});
+ await call('/api/admin/extra-channel-create-permit',403,manager,{user_id:'100',slot_limit:1,reason:'QA',confirmed:true});
+ await call('/api/giveaways',403,owner,createBody);
+ await call('/api/admin/extra-channel-create-permit',400,owner,{user_id:'100',slot_limit:4,reason:'QA',confirmed:true});
+ await call('/api/admin/extra-channel-create-permit',200,owner,{user_id:'100',slot_limit:1,reason:'QA',confirmed:true});
+ assert.equal((await call('/api/organizer/extra-channel-drafts',200,owner)).create_slot_limit,1);
+ await call('/api/giveaways',400,owner,{...createBody,extra_channels_draft_confirmed:false});
+ await call('/api/giveaways',409,owner,{...createBody,extra_channel_ids:[-772,-773]});
+ await call('/api/giveaways',400,owner,{...createBody,extra_channel_ids:[-771]});
+ await call('/api/giveaways',409,owner,{...createBody,extra_channel_ids:[-102]});
+ assert.equal((await call('/api/organizer/extra-channel-drafts',200,owner)).create_slot_limit,1);
+ const made=await call('/api/giveaways',200,owner,createBody);assert.equal(made.status,'pending');
+ const after=await call('/api/organizer/extra-channel-drafts',200,owner);assert.equal(after.create_slot_limit,0);assert.equal(after.rows.find(r=>r.id===made.id).selected[0].chat_id,-772);
+ assert.equal((await call('/api/giveaways',200,owner,createBody)).id,made.id);
+ await call('/api/giveaways',403,owner,{...createBody,create_request_key:crypto.randomUUID()});
+ await call('/api/admin/giveaways/'+made.id+'/status',409,owner,{status:'active'});
+ await call('/api/admin/extra-channel-drafts/'+made.id+'/revoke',200,owner,{confirmed:true});
  await call('/api/auth/logout',200,manager,{});
  await call('/api/auth/session',401,manager);
  const another=(await login(100)).token;
