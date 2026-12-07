@@ -1,12 +1,14 @@
 import crypto from 'crypto';
+import { weightedOutcome } from './weighted-draw.js';
 
 export const DRAW_PROTOCOL_VERSION = 2;
 export const DRAW_ALGORITHM = 'hmac-sha256-fisher-yates-v2';
 
-export function createDrawCommitment() {
+export function createDrawCommitment(protocolVersion = DRAW_PROTOCOL_VERSION) {
+  if(![2,3].includes(protocolVersion))throw Error('invalid_draw_protocol');
   const secret = crypto.randomBytes(32).toString('hex');
   const commitment = crypto.createHash('sha256').update(Buffer.from(secret, 'hex')).digest('hex');
-  return { secret, commitment, protocolVersion: DRAW_PROTOCOL_VERSION };
+  return { secret, commitment, protocolVersion };
 }
 
 export function commitmentMatches(secretHex, commitmentHex) {
@@ -60,13 +62,14 @@ export function deterministicShuffle(values, randomnessHash) {
 
 export function commitmentForActivation({ secret, commitment, protocolVersion, participantCount = 0 }) {
   const currentVersion = Number(protocolVersion || 1);
-  if (currentVersion === DRAW_PROTOCOL_VERSION && commitmentMatches(secret, commitment)) {
-    return { secret: String(secret), commitment: String(commitment), protocolVersion: DRAW_PROTOCOL_VERSION, created: false };
+  if ([2,3].includes(currentVersion) && commitmentMatches(secret, commitment)) {
+    return { secret: String(secret), commitment: String(commitment), protocolVersion: currentVersion, created: false };
   }
   if (Number(participantCount || 0) === 0) {
-    const fresh = createDrawCommitment();
+    const fresh = createDrawCommitment(currentVersion===3?3:DRAW_PROTOCOL_VERSION);
     return { ...fresh, created: true };
   }
+  if(currentVersion===3)throw Error('draw_commitment_mismatch');
   return { secret: '', commitment: '', protocolVersion: 1, created: false };
 }
 
@@ -79,7 +82,8 @@ function cryptoShuffle(values) {
   return out;
 }
 
-export function computeDrawOutcome({ giveaway, participants, eligible }) {
+export function computeDrawOutcome({ giveaway, participants, eligible, bonusWeights }) {
+  if(Number(giveaway?.draw_protocol_version)===3)return weightedOutcome({giveaway,participants,eligible,bonusWeights,verifyCommitment:commitmentMatches});
   const all = [...participants].map(String);
   const allowed = [...eligible].map(String);
   const participantsHash = crypto.createHash('sha256').update(all.join('\n')).digest('hex');

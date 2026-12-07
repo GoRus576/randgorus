@@ -10,7 +10,7 @@
     return document.getElementById('myList');
   }
   function profileSectionTitle(kind){
-    return kind==='participations'?'🎁 Мои участия':kind==='wins'?'🏆 Мои победы':kind==='giveaways'?'📋 Мои конкурсы':kind==='messages'?'💬 Мои сообщения':kind==='channels'?'📢 Мои каналы':'Профиль';
+    return kind==='participations'?'🎁 Мои участия':kind==='wins'?'🏆 Мои победы':kind==='giveaways'?'📋 Мои розыгрыши':kind==='messages'?'💬 Мои сообщения':kind==='channels'?'📢 Мои каналы':'Профиль';
   }
   window.openProfileWindow=function(title,section=''){
     const modal=document.getElementById('profileWindow'),box=document.getElementById('profileWindowContent'),heading=document.getElementById('profileWindowTitle');
@@ -54,8 +54,8 @@
     if(admin && window.RG_IS_ADMIN)admin.style.setProperty('display','flex','important');
 
     const status=document.getElementById('profileStatus'),switchText=document.getElementById('rgModeSwitchText');
-    if(status)status.textContent=mode==='organizer'?'📣 Режим организатора':'🎁 Режим конкурсанта';
-    if(switchText)switchText.textContent=mode==='organizer'?'Сейчас: Организатор':'Сейчас: Конкурсант';
+    if(status)status.textContent=mode==='organizer'?'📣 Режим организатора':'🎁 Режим участника';
+    if(switchText)switchText.textContent=mode==='organizer'?'Сейчас: Организатор':'Сейчас: Участник';
 
     const active=document.querySelector('.nav button.active');
     if(active && getComputedStyle(active).display==='none')rgShowHome();
@@ -88,7 +88,7 @@
       try{window.closeProfileWindow();}catch(e){}
       rgShowHome();
       try{await window.loadProfile();}catch(e){}
-      showNotice(mode==='organizer'?'📣 Режим организатора включён':'🎁 Режим конкурсанта включён');
+      showNotice(mode==='organizer'?'📣 Режим организатора включён':'🎁 Режим участника включён');
     }catch(e){showNotice(e.message||'Не удалось сохранить режим');}
     finally{buttons.forEach(b=>b.disabled=false);}
   };
@@ -137,7 +137,7 @@
       if(!hot)return showNotice('Акция отключена.');
       closeProfileWindow();
       await openContestPage(Number(hot.id));
-    }catch(e){showNotice(e.message||'Не удалось открыть горячий конкурс');}
+    }catch(e){showNotice(e.message||'Не удалось открыть горячий розыгрыш');}
   };
   window.openFeedback=async function(){
     const box=window.openProfileWindow('💬 Обратная связь','feedback');if(!box)return;
@@ -266,12 +266,12 @@
       if(rgModeValid(mode)){
         window.rgApplyUserMode(mode);
         document.getElementById('profileStats').innerHTML=mode==='organizer'
-          ?'<div><b>'+Number(d.giveaways_count||0)+'</b><small>📋 Конкурсы</small></div><div><b>'+Number(d.organizer_active_count||0)+'</b><small>🟢 Активные</small></div><div><b>'+Number(d.organizer_participants_count||0)+'</b><small>👥 Участники</small></div>'
+          ?'<div><b>'+Number(d.giveaways_count||0)+'</b><small>📋 Розыгрыши</small></div><div><b>'+Number(d.organizer_active_count||0)+'</b><small>🟢 Активные</small></div><div><b>'+Number(d.organizer_participants_count||0)+'</b><small>👥 Участники</small></div>'
           :'<div><b>'+Number(d.participations_count||0)+'</b><small>🎁 Участия</small></div><div><b>'+Number(d.wins_count||0)+'</b><small>🏆 Победы</small></div>';
       }else{
         document.querySelectorAll('[data-rg-role],[data-rg-nav-role]').forEach(el=>{el.style.display='none';});
         setTimeout(()=>window.rgOpenModeChooser(false),0);
-        document.getElementById('profileStats').innerHTML='<div><b>'+Number(d.participations_count||0)+'</b><small>🎁 Участия</small></div><div><b>'+Number(d.giveaways_count||0)+'</b><small>📋 Конкурсы</small></div>';
+        document.getElementById('profileStats').innerHTML='<div><b>'+Number(d.participations_count||0)+'</b><small>🎁 Участия</small></div><div><b>'+Number(d.giveaways_count||0)+'</b><small>📋 Розыгрыши</small></div>';
       }
       document.getElementById('pname').value=p.first_name||'';document.getElementById('purl').value=p.max_profile_url||'';
     }catch(e){document.getElementById('profileName').textContent='Профиль';}
@@ -279,7 +279,7 @@
 
   function rgParticipationCardHtml(g){
     const st=String(g.status||''),photo=g.image_url?'<img src="'+esc(g.image_url)+'" alt="'+esc(g.title||'Розыгрыш')+'">':'<div class="participation-no-photo">🎁</div>',end=[g.end_date,g.end_time].filter(Boolean).join(' ');
-    return '<article class="participation-card" onclick="openContestPage('+Number(g.id)+')">'+photo+'<div class="participation-card-body"><div class="participation-card-top"><span class="participation-status '+esc(st)+'">'+esc(statusText(st))+'</span></div><h3>'+esc(g.title||'Без названия')+'</h3><p class="participation-prize">🎁 '+esc(g.prize||'Приз не указан')+'</p><div class="participation-meta"><span>👥 '+Number(g.participants||0)+' участников</span>'+(end?'<span>📅 '+esc(end)+'</span>':'')+'</div><button type="button" class="participation-open">ОТКРЫТЬ КОНКУРС</button></div></article>';
+    return '<article class="participation-card" onclick="openContestPage('+Number(g.id)+')">'+photo+'<div class="participation-card-body"><div class="participation-card-top"><span class="participation-status '+esc(st)+'">'+esc(statusText(st))+'</span></div><h3>'+esc(g.title||'Без названия')+'</h3><p class="participation-prize">🎁 '+esc(g.prize||'Приз не указан')+'</p><div class="participation-meta"><span>👥 '+Number(g.participants||0)+' участников</span>'+(end?'<span>📅 '+esc(end)+'</span>':'')+'</div><p>🎟 Номерков: '+Number(g.total_tickets??1)+' (бонусных: '+Number(g.bonus_tickets??0)+')</p>'+(g.referral_available?'<button type="button" class="secondary" onclick="event.stopPropagation();rgBonusInvite('+Number(g.id)+')">ПРИГЛАСИТЬ ДРУГА</button>':'')+(g.active_available?'<button type="button" class="secondary" onclick="event.stopPropagation();rgClaimActive('+Number(g.id)+')">ПРОВЕРИТЬ БОНУС</button>':'')+'<button type="button" class="participation-open">ОТКРЫТЬ РОЗЫГРЫШ</button></div></article>';
   }
 
   async function rgFetchMyRows(kind,offset=0,limit=24){
@@ -309,7 +309,7 @@
     const done=g.status==='finished'||g.status==='completed';
     const draw=(kind==='giveaways'&&g.can_draw)?'<button type="button" class="create-btn" style="margin-top:7px" onclick="event.stopPropagation();runManualDraw('+Number(g.id)+')">🏆 ВЫБРАТЬ ПОБЕДИТЕЛЕЙ</button>':'';
     const edit=(kind==='giveaways'&&!done&&Number(g.participants||0)===0)?'<button type="button" class="secondary" style="margin-top:7px" onclick="event.stopPropagation();editMyGiveaway('+Number(g.id)+')">✏️ РЕДАКТИРОВАТЬ</button>':'';
-    return '<div class="profile-contest-item" role="button" tabindex="0" onclick="show('+Number(g.id)+')"><b>🎁 '+esc(g.title||'Без названия')+'</b><span>🎁 Приз: '+esc(g.prize||'—')+'</span><span>👥 Участников: '+Number(g.participants||0)+'</span><span>📌 Статус: '+esc(statusText(g.status))+'</span>'+edit+draw+'</div>';
+    return '<div class="profile-contest-item" role="button" tabindex="0" onclick="show('+Number(g.id)+')"><b>🎁 '+esc(g.title||'Без названия')+'</b><span>🎁 Приз: '+esc(g.prize||'—')+'</span><span>👥 Участников: '+Number(g.participants||0)+'</span><span>📌 Статус: '+esc(statusText(g.status))+'</span>'+(kind==='participations'?'<span>🎟 Номерков: '+Number(g.total_tickets??1)+' (бонусных: '+Number(g.bonus_tickets??0)+')</span>':'')+edit+draw+'</div>';
   }
 
   window.loadMySection=async function(kind){
@@ -338,14 +338,14 @@
     box.innerHTML='<p></p>';modal.classList.add('show');
     try{
       const [gr,channels]=await Promise.all([fetch('/api/giveaways/'+Number(id),{cache:'no-store'}),loadChannelOptions()]);
-      const g=await gr.json();if(!gr.ok)throw Error(g.error||'Не удалось открыть конкурс');
-      const done=g.status==='finished'||g.status==='completed';if(done)throw Error('Завершённый конкурс редактировать нельзя');
+      const g=await gr.json();if(!gr.ok)throw Error(g.error||'Не удалось открыть розыгрыш');
+      const done=g.status==='finished'||g.status==='completed';if(done)throw Error('Завершённый розыгрыш редактировать нельзя');
       const deliveryValues=['Доставка','Личная встреча','Электронный приз'];
       const currentDelivery=String(g.delivery_type||'');
       const deliveryOptions=(currentDelivery&&!deliveryValues.includes(currentDelivery)?'<option selected value="'+esc(currentDelivery)+'">'+esc(currentDelivery)+'</option>':'')+deliveryValues.map(x=>'<option value="'+esc(x)+'"'+(x===currentDelivery?' selected':'')+'>'+esc(x)+'</option>').join('');
       const channelOptions=(channels||[]).map(ch=>'<option value="'+esc(ch.link||'')+'">'+esc(ch.title||'Канал')+'</option>').join('');
-      const moderationNote=(g.status==='active'||g.status==='rejected')?'<p class="my-edit-warning">⚠️ После сохранения конкурс будет отправлен на повторную модерацию.</p>':'';
-      box.innerHTML='<h2>✏️ Редактировать конкурс</h2>'+moderationNote+'<div class="my-giveaway-edit">'+
+      const moderationNote=(g.status==='active'||g.status==='rejected')?'<p class="my-edit-warning">⚠️ После сохранения розыгрыш будет отправлен на повторную модерацию.</p>':'';
+      box.innerHTML='<h2>✏️ Редактировать розыгрыш</h2>'+moderationNote+'<div class="my-giveaway-edit">'+
         '<label>Название<input id="myEditTitle" maxlength="200" value="'+esc(g.title||'')+'"></label>'+
         '<label>Приз<input id="myEditPrize" maxlength="300" value="'+esc(g.prize||'')+'"></label>'+
         '<label>Условия<textarea id="myEditDescription" maxlength="4000">'+esc(g.description||'')+'</textarea></label>'+
@@ -377,17 +377,17 @@
     if(!Number.isInteger(body.winners_count)||body.winners_count<1||body.winners_count>100)return showNotice('Количество победителей: от 1 до 100');
     try{
       const r=await fetch('/api/giveaways/'+Number(id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),d=await r.json();
-      if(!r.ok)throw Error(d.error||'Не удалось сохранить конкурс');
+      if(!r.ok)throw Error(d.error||'Не удалось сохранить розыгрыш');
       closeModal();
       const list=document.getElementById('myList');if(list){list.dataset.section='';await loadMySection('giveaways');}
       await loadProfile();if(typeof loadCatalog==='function')loadCatalog();
-      showNotice(d.remoderation?'✅ Сохранено и отправлено на модерацию':'✅ Конкурс сохранён');
+      showNotice(d.remoderation?'✅ Сохранено и отправлено на модерацию':'✅ Розыгрыш сохранён');
     }catch(e){showNotice(e.message||'Ошибка сохранения');}
   };
 
   window.runManualDraw=async function(id){
     if(!(await auth()))return showNotice('Откройте приложение через MAX');
-    if(!confirm('Провести жеребьёвку сейчас? Действие завершит конкурс.'))return;
+    if(!confirm('Провести жеребьёвку сейчас? Действие завершит розыгрыш.'))return;
     try{const r=await fetch('/api/giveaways/'+Number(id)+'/draw',{method:'POST'}),d=await r.json();if(!r.ok)throw Error(d.error||'Ошибка');showNotice('🏆 Жеребьёвка проведена. Победителей: '+Number(d.winners?.length||0));await loadMySection('giveaways');await loadProfile();if(typeof loadCatalog==='function')loadCatalog();}catch(e){showNotice(e.message||'Не удалось провести жеребьёвку');}
   };
 
@@ -446,7 +446,7 @@
     const submit=document.querySelector('#createView button[onclick="createGiveaway()"]');
     const previousText=submit?.textContent||'';
     try{
-      if(rgCreateBusy)return showNotice('Конкурс уже отправляется…');
+      if(rgCreateBusy)return showNotice('Розыгрыш уже отправляется…');
       if(!(await auth()))return showNotice('Откройте приложение через бота RandGoRus');
       if(window.cropPhotoBusy)return showNotice('Фото ещё обрабатывается. Подождите несколько секунд');
       const get=id=>document.getElementById(id);
@@ -459,7 +459,7 @@
       const time=String(get('ctime')?.value||'').trim();
       const winners=Number(get('cwinners')?.value||0);
       const image=String(window.cropData||'').trim();
-      if(!title)return showNotice('Укажите название конкурса');
+      if(!title)return showNotice('Укажите название розыгрыша');
       if(!prize)return showNotice('Укажите приз');
       if(!image)return showNotice('Добавьте и обрежьте фотографию приза');
       if(!description)return showNotice('Заполните описание и условия');
@@ -473,12 +473,12 @@
       if(submit){submit.disabled=true;submit.textContent='⏳ ОТПРАВЛЯЮ…';}
       const r=await fetch('/api/giveaways',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       const d=await r.json().catch(()=>({}));
-      if(!r.ok)throw Error(d.error||'Не удалось отправить конкурс');
-      showNotice(d.idempotent?'✅ Этот конкурс уже был отправлен':'🎉 Розыгрыш отправлен на модерацию!');
+      if(!r.ok)throw Error(d.error||'Не удалось отправить розыгрыш');
+      showNotice(d.idempotent?'✅ Этот розыгрыш уже был отправлен':'🎉 Розыгрыш отправлен на модерацию!');
       if(typeof loadCatalog==='function')loadCatalog();
     }catch(e){
       console.error('createGiveaway:',e);
-      showNotice(e.message||'Ошибка создания конкурса');
+      showNotice(e.message||'Ошибка создания розыгрыша');
     }finally{
       rgCreateBusy=false;
       if(submit){submit.disabled=false;submit.textContent=previousText||'🚀 ОТПРАВИТЬ НА МОДЕРАЦИЮ';}
@@ -513,11 +513,11 @@
 
   function rgChannelStateText(ch){
     const title=esc(ch.title||'Канал');
-    if(ch.status==='connected')return rgChannelCard('connected','✅ '+title,'RandGoRus добавлен и подтверждён администратором. Канал готов для конкурсов.',ch);
+    if(ch.status==='connected')return rgChannelCard('connected','✅ '+title,'RandGoRus добавлен и подтверждён администратором. Канал готов для розыгрышей.',ch);
     if(ch.status==='added_not_admin')return rgChannelCard('waiting-admin','🟡 '+title,'Бот уже добавлен. Осталось назначить RandGoRus администратором канала.',ch);
     if(ch.status==='temporary_error')return rgChannelCard('temporary','⚠️ '+title,'MAX временно не ответил на проверку. Повторим автоматически.',ch);
     if(ch.status==='wrong_owner')return rgChannelCard('error','🔴 '+title,'Канал принадлежит другому владельцу и не может быть подключён к этому профилю.',ch);
-    if(ch.status==='not_channel')return rgChannelCard('error','🔴 '+title,'RandGoRus найден в группе/чате, но для конкурсов нужен именно канал MAX.',ch);
+    if(ch.status==='not_channel')return rgChannelCard('error','🔴 '+title,'RandGoRus найден в группе/чате, но для розыгрышей нужен именно канал MAX.',ch);
     return rgChannelCard('waiting','⏳ '+title,'RandGoRus пока не обнаружен в канале.',ch);
   }
 
@@ -609,7 +609,7 @@
       '<p class="channel-connect-lead">Важно: канал добавляется не из профиля бота. Сначала добавьте RandGoRus в канал как пользователя/участника, потом назначьте его администратором.</p>'+
       '<div class="channel-connect-steps">'+
         '<div class="channel-connect-step"><b>1️⃣ Откройте свой канал MAX</b><p>Откройте именно канал, который хотите подключить к розыгрышам.</p></div>'+
-        '<div class="channel-connect-step"><b>2️⃣ Добавьте бота в канал</b><p>В настройках канала найдите добавление участников или ботов и добавьте <strong>@se14170608_bot</strong>. Сначала просто добавьте его в канал.</p></div>'+
+        '<div class="channel-connect-step"><b>2️⃣ Добавьте бота в канал</b><p>В настройках канала найдите добавление участников или ботов и добавьте <strong>RandGoRus</strong>. Сначала просто добавьте его в канал.</p></div>'+
         '<div class="channel-connect-step"><b>3️⃣ Сделайте бота администратором</b><p>После добавления откройте настройки бота и включите ему статус <strong>администратора</strong>.</p></div>'+
         '<div class="channel-connect-step"><b>4️⃣ Снимите все лишние права</b><p>Все отдельные права администратора можно выключить. Боту нужен только сам статус администратора, чтобы MAX разрешил проверить, подписан ли участник на канал. RandGoRus не публикует и не удаляет записи в вашем канале.</p></div>'+
         '<div class="channel-connect-step"><b>5️⃣ Вернитесь в RandGoRus</b><p>Нажмите кнопку «Я ДОБАВИЛ — ПРОВЕРИТЬ». Если всё сделано правильно, канал подключится.</p></div>'+
@@ -632,12 +632,12 @@
     await rgCheckChannelConnection(false,true);
   };
 
-  function rgConversationHtml(x){const tid=String(x.thread_user_id||'');return '<button type="button" class="profile-contest-item" onclick="openGiveawayChat('+Number(x.id)+',\''+esc(tid)+'\')"><b>💬 '+esc(x.title||'Конкурс')+'</b><span>👤 '+esc(x.peer_name||'Собеседник')+'</span><span>'+esc(String(x.last_message||'').slice(0,120))+'</span><span>Сообщений: '+Number(x.messages_count||0)+'</span></button>';}
+  function rgConversationHtml(x){const tid=String(x.thread_user_id||'');return '<button type="button" class="profile-contest-item" onclick="openGiveawayChat('+Number(x.id)+',\''+esc(tid)+'\')"><b>💬 '+esc(x.title||'Розыгрыш')+'</b><span>👤 '+esc(x.peer_name||'Собеседник')+'</span><span>'+esc(String(x.last_message||'').slice(0,120))+'</span><span>Сообщений: '+Number(x.messages_count||0)+'</span></button>';}
   async function rgLoadMessagePage(offset=0,append=false){
     const box=profileTarget();if(!box||box.dataset.section!=='messages')return;
     const r=await fetch('/api/messages/conversations?limit=30&offset='+Number(offset),{cache:'no-store'}),rows=await r.json();if(!r.ok)throw Error(rows.error||'Ошибка');
     const hasMore=r.headers.get('X-RandGoRus-Has-More')==='1',nextOffset=Number(r.headers.get('X-RandGoRus-Next-Offset')||0);
-    if(!append)box.innerHTML='<div class="profile-messages-head"><b>💬 Мои сообщения</b><small>Переписки по конкурсам</small></div>'+(rows.length?'<div id="rgConversationRows">'+rows.map(rgConversationHtml).join('')+'</div>':'<p class="profile-empty-message">💬 Пока нет сообщений.</p>');
+    if(!append)box.innerHTML='<div class="profile-messages-head"><b>💬 Мои сообщения</b><small>Переписки по розыгрышам</small></div>'+(rows.length?'<div id="rgConversationRows">'+rows.map(rgConversationHtml).join('')+'</div>':'<p class="profile-empty-message">💬 Пока нет сообщений.</p>');
     else document.getElementById('rgConversationRows')?.insertAdjacentHTML('beforeend',rows.map(rgConversationHtml).join(''));
     document.getElementById('rgMoreConversations')?.remove();
     if(hasMore)box.insertAdjacentHTML('beforeend','<button id="rgMoreConversations" type="button" class="create-btn secondary" onclick="loadMoreConversations('+nextOffset+')">ПОКАЗАТЬ ЕЩЁ</button>');
@@ -696,7 +696,7 @@
     let actions='<button class="admin-contact" type="button" onclick="openAdminHistory('+Number(g.id)+')">📜 История</button><div class="admin-manage">'+(noHistory?'<button type="button" class="admin-edit" onclick="openAdminEdit('+Number(g.id)+')">✏️ Редактировать</button>':'')+(noHistory?'<button type="button" class="admin-delete" onclick="deleteAdminGiveaway('+Number(g.id)+')">🗑️ Удалить</button>':'')+'</div>';
     if(st==='pending')actions+='<div class="admin-buttons"><button class="ok" onclick="adminSetStatus('+g.id+',\'active\')">✅ Одобрить</button><button class="no" onclick="adminSetStatus('+g.id+',\'rejected\')">❌ Отклонить</button></div>';
     if(st==='active')actions+='<div class="admin-buttons"><button class="no" onclick="adminSetStatus('+g.id+',\'rejected\')">⚠️ Снять с публикации</button>'+(g.ended?'<button class="done" onclick="adminSetStatus('+g.id+',\'completed\')">🏁 Завершить и разыграть</button>':'')+'</div>';
-    if(st==='active'&&!g.ended)actions+='<p class="profile-empty-message">⏳ Жеребьёвка станет доступна после окончания конкурса.</p>';
+    if(st==='active'&&!g.ended)actions+='<p class="profile-empty-message">⏳ Жеребьёвка станет доступна после окончания розыгрыша.</p>';
     if(st==='suspended')actions+='<p class="profile-empty-message">⚠️ '+esc(g.suspended_reason||'Обязательный канал временно не подтверждён')+'</p><div class="admin-buttons"><button class="no" onclick="adminSetStatus('+g.id+',\'rejected\')">❌ Отклонить окончательно</button></div>';
     return '<div class="admin-item">'+img+'<span class="admin-status '+esc(st)+'">'+esc(statusText(st))+'</span><h4>'+esc(g.title||'Без названия')+'</h4><p>🎁 '+esc(g.prize||'—')+'</p><p>👤 '+esc(g.organizer_name||g.organizer_id||'—')+' · 👥 '+Number(g.participants||0).toLocaleString('ru-RU')+'</p>'+actions+'</div>';
   }
@@ -725,12 +725,12 @@
     }
   };
 
-  function adminUserCard(u){return '<button type="button" class="admin-item admin-user" onclick="openAdminUserProfile(\''+esc(u.max_user_id)+'\')" style="text-align:left;color:inherit;width:100%;cursor:pointer"><h4>👤 '+esc(u.first_name||'Без имени')+'</h4><p>🆔 '+esc(u.max_user_id||'—')+'</p><p>🎁 Участий: '+Number(u.participations||0)+' · 🏆 Побед: '+Number(u.wins||0)+' · 📋 Конкурсов: '+Number(u.giveaways||0)+'</p><p style="color:#d4af37">Открыть профиль →</p></button>';}
+  function adminUserCard(u){return '<button type="button" class="admin-item admin-user" onclick="openAdminUserProfile(\''+esc(u.max_user_id)+'\')" style="text-align:left;color:inherit;width:100%;cursor:pointer"><h4>👤 '+esc(u.first_name||'Без имени')+'</h4><p>🆔 '+esc(u.max_user_id||'—')+'</p><p>🎁 Участий: '+Number(u.participations||0)+' · 🏆 Побед: '+Number(u.wins||0)+' · 📋 Розыгрышей: '+Number(u.giveaways||0)+'</p><p style="color:#d4af37">Открыть профиль →</p></button>';}
 
   async function loadAdminGiveawayPage(status='',offset=0,append=false){
     const box=adminTarget();if(!box)return;
     const page=await adminFetchPage('/api/admin/giveaways?limit=40&offset='+Number(offset)+(status?'&status='+encodeURIComponent(status):''));
-    if(!append){box.innerHTML=(status==='pending'?'<h3 style="grid-column:1/-1">⏳ На модерации</h3>':'')+(page.rows.length?'<div id="rgAdminGiveawayRows">'+page.rows.map(adminCard).join('')+'</div>':'<p>'+(status==='pending'?'Сейчас конкурсов на модерации нет.':'Конкурсов пока нет.')+'</p>');}
+    if(!append){box.innerHTML=(status==='pending'?'<h3 style="grid-column:1/-1">⏳ На модерации</h3>':'')+(page.rows.length?'<div id="rgAdminGiveawayRows">'+page.rows.map(adminCard).join('')+'</div>':'<p>'+(status==='pending'?'Сейчас розыгрышей на модерации нет.':'Розыгрышей пока нет.')+'</p>');}
     else document.getElementById('rgAdminGiveawayRows')?.insertAdjacentHTML('beforeend',page.rows.map(adminCard).join(''));
     if(typeof window.rgLoadAdminPhotos==='function')window.rgLoadAdminPhotos(box);
     document.getElementById('rgMoreAdminGiveaways')?.remove();
@@ -750,8 +750,8 @@
   }
   window.loadMoreAdminUsers=async function(offset){const b=document.getElementById('rgMoreAdminUsers');if(b){b.disabled=true;b.textContent='…';}try{await loadAdminUsersPage(Number(offset)||0,true);}catch(e){if(b){b.disabled=false;b.textContent='ПОКАЗАТЬ ЕЩЁ';}showNotice(e.message||'Ошибка получения данных');}};
   window.loadAdminUsers=async function(){const box=adminTarget();if(!box)return;box.innerHTML='<p></p>';try{await loadAdminUsersPage(0,false);}catch(e){box.innerHTML='<p>Ошибка: '+esc(e.message)+'</p>';}};
-  window.openAdminUserProfile=async function(userId){const modal=document.getElementById('modal'),box=document.getElementById('modalContent');if(!modal||!box)return;box.innerHTML='<p></p>';modal.classList.add('show');try{const p=await adminFetch('/api/admin/users/'+encodeURIComponent(userId));const link=p.max_profile_url?'<a class="admin-contact" href="'+esc(p.max_profile_url)+'" target="_blank" rel="noopener">Открыть профиль MAX</a>':'';box.innerHTML='<h2>👤 '+esc(p.first_name||'Пользователь')+'</h2><div class="admin-item"><p>🆔 '+esc(p.max_user_id||userId)+'</p><p>🎁 Участий: '+Number(p.participations||0)+'</p><p>🏆 Побед: '+Number(p.wins||0)+'</p><p>📋 Создано конкурсов: '+Number(p.giveaways||0)+'</p>'+link+'</div>';}catch(e){box.innerHTML='<p>Ошибка: '+esc(e.message)+'</p>';}};
-  window.openAdminHistory=async function(id){const modal=document.getElementById('modal'),box=document.getElementById('modalContent');if(!modal||!box)return;box.innerHTML='<p></p>';modal.classList.add('show');try{const rows=await adminFetch('/api/admin/giveaways/'+Number(id)+'/events');const labels={created:'Создан',participant_joined:'Участник присоединился',approved:'Одобрен',republished:'Опубликован повторно',rejected:'Отклонён',removed_from_publication:'Снят с публикации',suspended:'Приостановлен',resumed:'Восстановлен',edited_by_admin:'Изменён администратором',edited_by_organizer:'Изменён организатором',draw_completed:'Жеребьёвка завершена',deleted:'Удалён'};box.innerHTML='<h2>📜 История конкурса №'+Number(id)+'</h2>'+(rows.length?rows.map(x=>'<div class="admin-item"><b>'+esc(labels[x.event_type]||x.event_type)+'</b><p>🕒 '+esc(x.created_at||'—')+'</p><p>👤 '+esc(x.actor_id||'system')+'</p>'+(x.details&&Object.keys(x.details).length?'<p>'+esc(JSON.stringify(x.details))+'</p>':'')+'</div>').join(''):'<p>Событий пока нет.</p>');}catch(e){box.innerHTML='<p>Ошибка: '+esc(e.message)+'</p>';}};
+  window.openAdminUserProfile=async function(userId){const modal=document.getElementById('modal'),box=document.getElementById('modalContent');if(!modal||!box)return;box.innerHTML='<p></p>';modal.classList.add('show');try{const p=await adminFetch('/api/admin/users/'+encodeURIComponent(userId));const link=p.max_profile_url?'<a class="admin-contact" href="'+esc(p.max_profile_url)+'" target="_blank" rel="noopener">Открыть профиль MAX</a>':'';box.innerHTML='<h2>👤 '+esc(p.first_name||'Пользователь')+'</h2><div class="admin-item"><p>🆔 '+esc(p.max_user_id||userId)+'</p><p>🎁 Участий: '+Number(p.participations||0)+'</p><p>🏆 Побед: '+Number(p.wins||0)+'</p><p>📋 Создано розыгрышей: '+Number(p.giveaways||0)+'</p>'+link+'</div>';}catch(e){box.innerHTML='<p>Ошибка: '+esc(e.message)+'</p>';}};
+  window.openAdminHistory=async function(id){const modal=document.getElementById('modal'),box=document.getElementById('modalContent');if(!modal||!box)return;box.innerHTML='<p></p>';modal.classList.add('show');try{const rows=await adminFetch('/api/admin/giveaways/'+Number(id)+'/events');const labels={created:'Создан',participant_joined:'Участник присоединился',approved:'Одобрен',republished:'Опубликован повторно',rejected:'Отклонён',removed_from_publication:'Снят с публикации',suspended:'Приостановлен',resumed:'Восстановлен',edited_by_admin:'Изменён администратором',edited_by_organizer:'Изменён организатором',draw_completed:'Жеребьёвка завершена',deleted:'Удалён'};box.innerHTML='<h2>📜 История розыгрыша №'+Number(id)+'</h2>'+(rows.length?rows.map(x=>'<div class="admin-item"><b>'+esc(labels[x.event_type]||x.event_type)+'</b><p>🕒 '+esc(x.created_at||'—')+'</p><p>👤 '+esc(x.actor_id||'system')+'</p>'+(x.details&&Object.keys(x.details).length?'<p>'+esc(JSON.stringify(x.details))+'</p>':'')+'</div>').join(''):'<p>Событий пока нет.</p>');}catch(e){box.innerHTML='<p>Ошибка: '+esc(e.message)+'</p>';}};
   window.loadAdminLegal=async function(){
     const box=adminTarget();if(!box)return;
     box.innerHTML='<p></p>';
@@ -805,10 +805,10 @@
       const [s,h,failed,pending,deletions]=await Promise.all([adminFetch('/api/admin/summary'),adminFetch('/api/admin/system-health'),adminFetch('/api/admin/notifications?status=failed'),adminFetch('/api/admin/notifications?status=pending'),adminFetch('/api/admin/data-deletion-requests')]);
       const health=h.ok?'✅ Система работает штатно':'⚠️ Требуется проверка';
       const deletionHtml=deletions.length?'<h3>🗑️ Запросы на удаление данных</h3>'+deletions.map(x=>'<div class="admin-item"><b>'+esc(x.first_name||'Пользователь')+'</b><p>MAX ID: '+esc(x.user_id)+'</p><p>Запрос: '+esc(x.requested_at||'—')+'</p><p class="field-note">Требуется проверить связанные розыгрыши и обработать запрос в установленный законом срок.</p></div>').join(''):'<p>✅ Запросов на удаление данных нет.</p>';
-      box.innerHTML='<h3>🛡️ Система</h3><div class="admin-item"><b>'+health+'</b><p>База данных: '+esc(h.db_check||'—')+'</p><p>Диск: '+Number(h.disk_used_percent||0)+'% занято · свободно '+bytes(h.disk_free_bytes)+'</p><p>База: '+bytes(h.db_size_bytes)+' · WAL: '+bytes(h.wal_size_bytes)+'</p><p>Фото призов: '+bytes(h.prize_images_bytes)+'</p><p>Последняя резервная копия: '+age(h.latest_backup_age_sec)+' назад</p><p>Web uptime: '+age(h.uptime_sec)+'</p><p>⚠️ Приостановлено конкурсов: '+Number(s.suspended||0)+'</p><p>📤 Уведомлений в очереди: '+Number(s.notifications_pending||0)+'</p><p>❌ Ошибок уведомлений: '+Number(s.notifications_failed||0)+'</p><p>🗑️ Запросов на удаление данных: '+Number(s.data_deletion_pending||0)+'</p></div>'+deletionHtml+(failed.length?'<h3>Неотправленные уведомления</h3>'+failed.map(n=>'<div class="admin-item"><b>Пользователь '+esc(n.user_id)+'</b><p>Попыток: '+Number(n.attempts||0)+'</p><p>'+esc(n.last_error||'Ошибка отправки')+'</p><button type="button" class="admin-edit" onclick="retryAdminNotification('+Number(n.id)+')">🔄 Повторить</button></div>').join(''):'<p>✅ Неотправленных уведомлений нет.</p>')+(pending.length?'<p>⏳ В очереди ожидают отправки: '+pending.length+'</p>':'');
+      box.innerHTML='<h3>🛡️ Система</h3><div class="admin-item"><b>'+health+'</b><p>База данных: '+esc(h.db_check||'—')+'</p><p>Диск: '+Number(h.disk_used_percent||0)+'% занято · свободно '+bytes(h.disk_free_bytes)+'</p><p>База: '+bytes(h.db_size_bytes)+' · WAL: '+bytes(h.wal_size_bytes)+'</p><p>Фото призов: '+bytes(h.prize_images_bytes)+'</p><p>Последняя резервная копия: '+age(h.latest_backup_age_sec)+' назад</p><p>Web uptime: '+age(h.uptime_sec)+'</p><p>⚠️ Приостановлено розыгрышей: '+Number(s.suspended||0)+'</p><p>📤 Уведомлений в очереди: '+Number(s.notifications_pending||0)+'</p><p>❌ Ошибок уведомлений: '+Number(s.notifications_failed||0)+'</p><p>🗑️ Запросов на удаление данных: '+Number(s.data_deletion_pending||0)+'</p></div>'+deletionHtml+(failed.length?'<h3>Неотправленные уведомления</h3>'+failed.map(n=>'<div class="admin-item"><b>Пользователь '+esc(n.user_id)+'</b><p>Попыток: '+Number(n.attempts||0)+'</p><p>'+esc(n.last_error||'Ошибка отправки')+'</p><button type="button" class="admin-edit" onclick="retryAdminNotification('+Number(n.id)+')">🔄 Повторить</button></div>').join(''):'<p>✅ Неотправленных уведомлений нет.</p>')+(pending.length?'<p>⏳ В очереди ожидают отправки: '+pending.length+'</p>':'');
     }catch(e){box.innerHTML='<p>Ошибка: '+esc(e.message)+'</p>';}
   };
-  window.adminSetStatus=async function(id,status){if(status==='completed'&&!confirm('Завершить конкурс сейчас и провести жеребьёвку среди текущих участников?'))return;try{await adminFetch('/api/admin/giveaways/'+Number(id)+'/status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});showNotice(status==='completed'?'🏆 Конкурс завершён, жеребьёвка проведена':'Статус конкурса изменён ✓');await loadAdmin();if(typeof loadCatalog==='function')loadCatalog();}catch(e){showNotice(e.message||'Ошибка');}};
+  window.adminSetStatus=async function(id,status){if(status==='completed'&&!confirm('Завершить розыгрыш сейчас и провести жеребьёвку среди текущих участников?'))return;try{await adminFetch('/api/admin/giveaways/'+Number(id)+'/status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});showNotice(status==='completed'?'🏆 Розыгрыш завершён, жеребьёвка проведена':'Статус розыгрыша изменён ✓');await loadAdmin();if(typeof loadCatalog==='function')loadCatalog();}catch(e){showNotice(e.message||'Ошибка');}};
 
   document.addEventListener('DOMContentLoaded',()=>{
     window.rgAuthReady.then(async()=>{
@@ -820,7 +820,7 @@
     const createTab=document.querySelector('[data-view="createView"]');if(createTab)createTab.addEventListener('click',()=>loadChannelOptions());
     const profile=document.querySelector('[data-view="profileView"]');if(profile)profile.addEventListener('click',()=>loadProfile());
     const bindAdminTab=(id,title,loader)=>{const b=document.getElementById(id);if(!b)return;b.addEventListener('click',async e=>{e.preventDefault();e.stopPropagation();await window.openAdminWindow(title,loader,b);},true);};
-    bindAdminTab('adminContestsBtn','🎁 Конкурсы','loadAdminGiveaways');
+    bindAdminTab('adminContestsBtn','🎁 Розыгрыши','loadAdminGiveaways');
     bindAdminTab('adminPendingBtn','⏳ На модерации','loadAdminPending');
     bindAdminTab('adminUsersBtn','👥 Пользователи','loadAdminUsers');
     bindAdminTab('adminSystemBtn','🛡️ Система','loadAdminSystem');
@@ -902,7 +902,7 @@ window.loadNotifications=async function(offset=0,append=false){
   window.adminSetStatus=async function(id,status,btn){
     id=Number(id);status=String(status||'');
     if(!id||!['active','rejected','completed'].includes(status))return notice('Некорректное действие');
-    if(status==='completed'&&!confirm('Завершить конкурс сейчас и провести жеребьёвку среди текущих участников?'))return;
+    if(status==='completed'&&!confirm('Завершить розыгрыш сейчас и провести жеребьёвку среди текущих участников?'))return;
     const oldText=btn?.textContent||'';
     try{
       if(btn){btn.disabled=true;btn.textContent='⏳';}
@@ -910,7 +910,7 @@ window.loadNotifications=async function(offset=0,append=false){
       const r=await fetch('/api/admin/giveaways/'+id+'/status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({status}),cache:'no-store'});
       const d=await r.json().catch(()=>({}));
       if(!r.ok)throw new Error(d.error||'Не удалось изменить статус');
-      notice(status==='active'?'✅ Конкурс одобрен':status==='rejected'?'❌ Конкурс отклонён':'🏆 Конкурс завершён');
+      notice(status==='active'?'✅ Розыгрыш одобрен':status==='rejected'?'❌ Розыгрыш отклонён':'🏆 Розыгрыш завершён');
       if(typeof window.loadAdmin==='function')await window.loadAdmin();
       if(typeof window.rgReloadAdminWindow==='function')await window.rgReloadAdminWindow();
       if(typeof window.loadCatalog==='function')window.loadCatalog();
@@ -1382,7 +1382,7 @@ window.loadNotifications=async function(offset=0,append=false){
       const d=await r.json().catch(()=>({}));
       if(!r.ok)throw Error(d.error||'Не удалось открыть статистику');
       const g=d.giveaway||{},s=d.stats||{};
-      box.innerHTML='<h2>📊 Статистика конкурса</h2><div class="admin-item"><b>🎁 '+esc(g.title||'Конкурс')+'</b><p>📌 Статус: '+esc(g.status||'—')+'</p><p>👀 Просмотры: '+Number(s.views||0)+'</p><p>👤 Уникальные просмотры: '+Number(s.unique_views||0)+'</p><p>🎉 Участников: '+Number(s.participants||0)+'</p><p>✅ Нажатий участия: '+Number(s.join_clicks||0)+'</p><p>🏆 Победителей: '+Number(s.winners||0)+'</p><p>💬 Сообщений: '+Number(s.messages||0)+'</p><p>⚠️ Жалоб: '+Number(s.reports||0)+'</p><p>📢 Канал RandGoRus: '+(g.main_channel_published_at?'✅ опубликовано '+esc(g.main_channel_published_at):'—')+'</p>'+(g.rejection_reason?'<p>❌ Причина отклонения: '+esc(g.rejection_reason)+'</p>':'')+'</div>';
+      box.innerHTML='<h2>📊 Статистика розыгрыша</h2><div class="admin-item"><b>🎁 '+esc(g.title||'Розыгрыш')+'</b><p>📌 Статус: '+esc(g.status||'—')+'</p><p>👀 Просмотры: '+Number(s.views||0)+'</p><p>👤 Уникальные просмотры: '+Number(s.unique_views||0)+'</p><p>🎉 Участников: '+Number(s.participants||0)+'</p><p>✅ Нажатий участия: '+Number(s.join_clicks||0)+'</p><p>🏆 Победителей: '+Number(s.winners||0)+'</p><p>💬 Сообщений: '+Number(s.messages||0)+'</p><p>⚠️ Жалоб: '+Number(s.reports||0)+'</p><p>📢 Канал RandGoRus: '+(g.main_channel_published_at?'✅ опубликовано '+esc(g.main_channel_published_at):'—')+'</p>'+(g.rejection_reason?'<p>❌ Причина отклонения: '+esc(g.rejection_reason)+'</p>':'')+'</div>';
     }catch(e){box.innerHTML='<p class="profile-empty-message">'+esc(e.message||'Ошибка')+'</p>';}
   };
 
@@ -1390,7 +1390,7 @@ window.loadNotifications=async function(offset=0,append=false){
   window.adminSetStatus=async function(id,status,btn){
     id=Number(id);status=String(status||'');
     if(status==='rejected'){
-      const reason=prompt('Укажите причину отклонения/снятия с публикации','Непонятные условия конкурса');
+      const reason=prompt('Укажите причину отклонения/снятия с публикации','Непонятные условия розыгрыша');
       if(!String(reason||'').trim())return notice('Причина обязательна');
       const oldText=btn?.textContent||'';
       try{
@@ -1399,7 +1399,7 @@ window.loadNotifications=async function(offset=0,append=false){
         const r=await fetch('/api/admin/giveaways/'+id+'/status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({status,reason:String(reason).trim()}),cache:'no-store'});
         const d=await r.json().catch(()=>({}));
         if(!r.ok)throw Error(d.error||'Не удалось изменить статус');
-        notice('❌ Конкурс отклонён');
+        notice('❌ Розыгрыш отклонён');
         if(typeof window.loadAdmin==='function')await window.loadAdmin();
         if(typeof window.rgReloadAdminWindow==='function')await window.rgReloadAdminWindow();
         if(typeof window.loadCatalog==='function')window.loadCatalog();
@@ -1607,14 +1607,14 @@ window.loadNotifications=async function(offset=0,append=false){
     const profile=r.reporter_profile_url?'<a class="admin-contact" href="'+esc(r.reporter_profile_url)+'" target="_blank" rel="noopener">👤 Открыть профиль жалобщика</a>':'';
     return '<div class="admin-item">'+
       '<span class="admin-status rejected">⚠️ Жалоба</span>'+ 
-      '<h4>'+esc(r.title||'Конкурс удалён или не найден')+'</h4>'+ 
+      '<h4>'+esc(r.title||'Розыгрыш удалён или не найден')+'</h4>'+ 
       '<p>🎁 '+esc(r.prize||'—')+'</p>'+ 
-      '<p>📌 Статус конкурса: '+esc(r.giveaway_status||'—')+'</p>'+ 
+      '<p>📌 Статус розыгрыша: '+esc(r.giveaway_status||'—')+'</p>'+ 
       '<p>👤 Жалоба от: '+esc(r.reporter_name||r.user_id||'—')+'</p>'+ 
       '<p>🕒 '+esc(r.created_at||'—')+'</p>'+ 
       '<p>📋 Причина: '+esc(r.reason_text||r.reason_code||'—')+'</p>'+ 
       profile+
-      '<div class="admin-buttons"><button class="admin-edit" type="button" onclick="openContestPage('+Number(r.giveaway_id)+')">👀 Открыть конкурс</button><button class="done" type="button" onclick="closeAdminReport('+Number(r.id)+')">✅ Закрыть жалобу</button><button class="no" type="button" onclick="adminSetStatus('+Number(r.giveaway_id)+',\'rejected\')">❌ Отклонить конкурс</button></div>'+ 
+      '<div class="admin-buttons"><button class="admin-edit" type="button" onclick="openContestPage('+Number(r.giveaway_id)+')">👀 Открыть розыгрыш</button><button class="done" type="button" onclick="closeAdminReport('+Number(r.id)+')">✅ Закрыть жалобу</button><button class="no" type="button" onclick="adminSetStatus('+Number(r.giveaway_id)+',\'rejected\')">❌ Отклонить розыгрыш</button></div>'+ 
       '</div>';
   }
   async function loadAdminReportsPage(offset=0,append=false){
@@ -1667,12 +1667,12 @@ window.loadNotifications=async function(offset=0,append=false){
   const oldStats=window.openGiveawayStats;
   window.openGiveawayStats=async function(id){
     try{
-      const box=window.openProfileWindow?window.openProfileWindow('📊 Статистика конкурса','stats'):null;if(!box)return oldStats?oldStats(id):undefined;
+      const box=window.openProfileWindow?window.openProfileWindow('📊 Статистика розыгрыша','stats'):null;if(!box)return oldStats?oldStats(id):undefined;
       await window.rgAuthReady;
       const r=await fetch('/api/giveaways/'+Number(id)+'/stats',{cache:'no-store'}),d=await r.json().catch(()=>({}));
       if(!r.ok)throw Error(d.error||'Не удалось открыть статистику');
       const g=d.giveaway||{},s=d.stats||{};
-      box.innerHTML='<h2>📊 Статистика конкурса</h2><div class="admin-item"><b>🎁 '+esc(g.title||'Конкурс')+'</b><p>📌 Статус: '+esc(g.status||'—')+'</p><p>👀 Просмотры: '+Number(s.views||0)+'</p><p>👤 Уникальные просмотры: '+Number(s.unique_views||0)+'</p><p>✅ Нажали участвовать: '+Number(s.join_clicks||0)+'</p><p>🎟️ Успешных участий: '+Number(s.successful_joins||0)+'</p><p>🎉 Участников сейчас: '+Number(s.participants||0)+'</p><p>🏆 Победителей: '+Number(s.winners||0)+'</p><p>💬 Сообщений: '+Number(s.messages||0)+'</p><p>⚠️ Жалоб: '+Number(s.reports||0)+'</p><p>📢 Канал RandGoRus: '+(g.main_channel_published_at?'✅ опубликовано '+esc(g.main_channel_published_at):'—')+'</p>'+(g.rejection_reason?'<p>❌ Причина отклонения: '+esc(g.rejection_reason)+'</p>':'')+'</div>';
+      box.innerHTML='<h2>📊 Статистика розыгрыша</h2><div class="admin-item"><b>🎁 '+esc(g.title||'Розыгрыш')+'</b><p>📌 Статус: '+esc(g.status||'—')+'</p><p>👀 Просмотры: '+Number(s.views||0)+'</p><p>👤 Уникальные просмотры: '+Number(s.unique_views||0)+'</p><p>✅ Нажали участвовать: '+Number(s.join_clicks||0)+'</p><p>🎟️ Успешных участий: '+Number(s.successful_joins||0)+'</p><p>🎉 Участников сейчас: '+Number(s.participants||0)+'</p><p>🏆 Победителей: '+Number(s.winners||0)+'</p><p>💬 Сообщений: '+Number(s.messages||0)+'</p><p>⚠️ Жалоб: '+Number(s.reports||0)+'</p><p>📢 Канал RandGoRus: '+(g.main_channel_published_at?'✅ опубликовано '+esc(g.main_channel_published_at):'—')+'</p>'+(g.rejection_reason?'<p>❌ Причина отклонения: '+esc(g.rejection_reason)+'</p>':'')+'</div>';
     }catch(e){showNotice(e.message||'Ошибка статистики');}
   };
 
@@ -2134,4 +2134,407 @@ window.loadNotifications=async function(offset=0,append=false){
   document.addEventListener('click',function(e){if(e.target&&e.target.closest&&e.target.closest('#createView'))setTimeout(removeOldPhotoActionButtons,80);},true);
   setTimeout(removeOldPhotoActionButtons,500);
   setTimeout(removeOldPhotoActionButtons,1500);
+})();
+
+window.loadAdminAdvertising=async function(){
+ const box=document.getElementById('adminWindowContent');if(!box)return;
+ const places={home:'Главная',catalog:'Каталог',promotion:'Продвижение розыгрышей',max:'MAX',vk:'VK',site:'Сайт'};
+ try{
+ const rows=await window.adminFetch('/api/admin/advertising');
+ box.replaceChildren();
+ const note=document.createElement('p');note.textContent='Черновики размещений. Публикация и оплата пока не подключены.';box.append(note);
+ const form=document.createElement('form');form.className='admin-item';
+ const fields=[['title','Название','text'],['price','Стоимость, ₽','number'],['starts_at','Начало','date'],['ends_at','Окончание','date'],['region','Регион','text'],['target_url','HTTPS-ссылка','url']];
+ for(const [name,label,type] of fields){const l=document.createElement('label');l.textContent=label;const i=document.createElement('input');i.name=name;i.type=type;i.required=['title','price','starts_at','ends_at'].includes(name);if(name==='price'){i.min='0';i.step='0.01';}l.append(i);form.append(l);}
+ const l=document.createElement('label');l.textContent='Рекламное место';const select=document.createElement('select');select.name='placement';for(const [k,v] of Object.entries(places)){const o=document.createElement('option');o.value=k;o.textContent=v;select.append(o);}l.append(select);form.append(l);
+ const submit=document.createElement('button');submit.type='submit';submit.className='create-btn';submit.textContent='Создать черновик';form.append(submit);box.append(form);
+ form.addEventListener('submit',async e=>{e.preventDefault();submit.disabled=true;try{const d=Object.fromEntries(new FormData(form));d.price_kopecks=Math.round(Number(d.price)*100);await window.adminFetch('/api/admin/advertising',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});await window.loadAdminAdvertising();}catch(e){alert(e.message);submit.disabled=false;}});
+ for(const r of rows){const card=document.createElement('div');card.className='admin-item';const title=document.createElement('h4');title.textContent=r.title;card.append(title);const detail=document.createElement('p');detail.textContent=(places[r.placement]||r.placement)+' · '+(r.price_kopecks/100).toLocaleString('ru-RU')+' ₽ · '+r.starts_at+' — '+r.ends_at+' · '+(r.status==='archived'?'Архив':'Черновик');card.append(detail);if(r.status==='draft'){const b=document.createElement('button');b.type='button';b.textContent='В архив';b.addEventListener('click',async()=>{if(!confirm('Перенести размещение в архив?'))return;b.disabled=true;try{await window.adminFetch('/api/admin/advertising/'+r.id+'/archive',{method:'POST'});await window.loadAdminAdvertising();}catch(e){alert(e.message);b.disabled=false;}});card.append(b);}box.append(card);}
+ }catch(e){box.textContent='Ошибка: '+e.message;}
+};
+
+(function(){
+ const labels={organizers:{id:'MAX ID',giveaways:'Розыгрыши',channels:'Активные каналы'},channels:{id:'ID канала',owner_user_id:'Владелец',active:'Подключён',bot_is_admin:'Бот — администратор'},winners:{user_id:'MAX ID',giveaway_id:'ID розыгрыша',giveaway:'Розыгрыш',selected_at:'Дата выбора'},history:{giveaway_id:'ID розыгрыша',giveaway:'Розыгрыш',event_type:'Событие',actor_id:'Автор действия',created_at:'Дата'}};
+ const target=()=>document.getElementById('adminWindowContent');
+ function line(box,t,tag='p'){const e=document.createElement(tag);e.textContent=t;box.append(e);return e;}
+ async function directory(kind,offset=0){
+ const box=target();if(!box)return;const loader=box.dataset.loader;
+ try{const d=await window.adminFetch('/api/admin/owner-directory/'+kind+'?offset='+offset);if(box.dataset.loader!==loader)return;if(!offset)box.replaceChildren();
+ if(!d.rows.length&&!offset)line(box,'Записей пока нет.');
+ for(const r of d.rows){const card=document.createElement('div');card.className='admin-item';line(card,r.name||r.giveaway||'Запись №'+r.id,'h4');for(const [k,v] of Object.entries(labels[kind]))line(card,v+': '+(['active','bot_is_admin'].includes(k)?(r[k]?'Да':'Нет'):(r[k]??'—')));if(kind==='organizers'){const b=line(card,'Открыть профиль','button');b.type='button';b.onclick=()=>window.openAdminUserProfile(String(r.id));}box.append(card);}
+ if(d.hasMore){const b=line(box,'Показать ещё','button');b.type='button';b.onclick=()=>{b.remove();directory(kind,d.nextOffset);};}
+ }catch(e){if(box.dataset.loader===loader)line(box,'Ошибка: '+e.message);}
+ }
+ window.loadOwnerOrganizers=()=>directory('organizers');window.loadOwnerChannels=()=>directory('channels');window.loadOwnerWinners=()=>directory('winners');window.loadOwnerHistory=()=>directory('history');
+ window.loadOwnerAnalytics=async()=>{const box=target();if(!box)return;try{const d=await window.adminFetch('/api/admin/summary');if(box.dataset.loader!=='loadOwnerAnalytics')return;box.replaceChildren();for(const [k,v] of Object.entries({users:'Пользователи',total:'Всего розыгрышей',pending:'На модерации',active:'Активные',completed:'Завершённые',suspended:'Приостановленные',participants:'Участия',reports_open:'Открытые жалобы',feedback_open:'Открытые обращения'})){const c=document.createElement('div');c.className='admin-item';line(c,v);line(c,String(d[k]??'—'),'h3');box.append(c);}}catch(e){line(box,'Ошибка: '+e.message);}};
+ window.loadOwnerSupport=()=>{const box=target();if(!box)return;box.replaceChildren();for(const [title,loader] of [['Обратная связь','loadAdminFeedback'],['Жалобы','loadAdminReports']]){const b=line(box,title,'button');b.type='button';b.className='create-btn';b.onclick=()=>window.openAdminWindow(title,loader);}};
+})();
+
+(function(){
+ const box=()=>document.getElementById('adminWindowContent');
+ function add(p,t,tag='p'){const n=document.createElement(tag);n.textContent=t;p.append(n);return n;}
+ function input(p,label){const l=add(p,label,'label'),i=document.createElement('input');i.required=true;l.append(i);return i;}
+ function button(p,t,fn){const n=add(p,t,'button');n.type='button';n.onclick=async()=>{n.disabled=true;try{await fn();}catch(e){alert(e.message);}finally{n.disabled=false;}};return n;}
+ const post=(url,data)=>window.adminFetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+ window.loadOwnerBlocks=async()=>{const p=box();try{const rows=await window.adminFetch('/api/admin/blocks');if(p.dataset.loader!=='loadOwnerBlocks')return;p.replaceChildren();add(p,'MAX: запрет создания и новой публикации. Действующие розыгрыши не изменяются.');const l=add(p,'Тип ограничения','label'),sel=document.createElement('select');for(const [v,t] of [['organizer','Организатор'],['channel','Канал']]){const o=add(sel,t,'option');o.value=v;}l.append(sel);const id=input(p,'Неизменяемый ID'),reason=input(p,'Причина');button(p,'Добавить ограничение',async()=>{if(!confirm('Запретить новые розыгрыши для этого ID?'))return;await post('/api/admin/blocks',{kind:sel.value,target_id:id.value,reason:reason.value});await window.loadOwnerBlocks();});for(const r of rows){const c=add(p,'','div');c.className='admin-item';add(c,r.platform+' · '+r.kind+' · '+r.target_id,'h4');add(c,r.reason);add(c,r.created_at+' · '+(r.revoked_at?'Снято: '+r.revoke_reason:'Действует'));if(!r.revoked_at)button(c,'Снять ограничение',async()=>{const reason=prompt('Причина снятия ограничения');if(!reason)return;await post('/api/admin/blocks/'+r.id+'/revoke',{reason});await window.loadOwnerBlocks();});}}catch(e){add(p,'Ошибка: '+e.message);}};
+ window.loadOwnerModerators=async()=>{const p=box();try{const rows=await window.adminFetch('/api/admin/moderator-drafts');if(p.dataset.loader!=='loadOwnerModerators')return;p.replaceChildren();add(p,'Черновики прав. Доступ модераторам ещё не предоставляется.');const id=input(p,'MAX ID');const checks=[];for(const [v,t] of [['review','Модерация розыгрышей'],['reports','Жалобы'],['support','Поддержка']]){const l=add(p,t,'label'),i=document.createElement('input');i.type='checkbox';i.value=v;l.prepend(i);checks.push(i);}button(p,'Сохранить черновик прав',async()=>{await post('/api/admin/moderator-drafts',{user_id:id.value,permissions:checks.filter(i=>i.checked).map(i=>i.value)});await window.loadOwnerModerators();});for(const r of rows)add(p,r.user_id+' · '+r.permissions);}catch(e){add(p,'Ошибка: '+e.message);}};
+ window.loadOwnerSecurity=()=>{const p=box();p.replaceChildren();for(const [t,l] of [['Чёрный список','loadOwnerBlocks'],['Жалобы','loadAdminReports'],['Состояние сервера','loadAdminSystem'],['История действий','loadOwnerHistory']])button(p,t,()=>window.openAdminWindow(t,l));};
+})();
+
+(function(){
+ const target=()=>document.getElementById('adminWindowContent');
+ function add(p,t,tag='p'){const n=document.createElement(tag);n.textContent=t;p.append(n);return n;}
+ const post=(url,data)=>window.adminFetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+ async function plans(kind,loader){const p=target();try{const url='/api/admin/owner-plans/'+kind,rows=await window.adminFetch(url);if(p.dataset.loader!==loader)return;p.replaceChildren();add(p,kind==='promotion'?'Черновики акций. Бонусы и номерки пока не начисляются.':'План технических работ. Сохранение не отключает сервис.');const f=document.createElement('form');f.className='admin-item';for(const [k,t,type] of [['title','Название','text'],['description','Описание','text'],['starts_at','Начало','date'],['ends_at','Окончание','date']]){const l=add(f,t,'label'),i=document.createElement('input');i.name=k;i.type=type;i.required=k!=='description';l.append(i);}const b=add(f,'Сохранить черновик','button');b.type='submit';p.append(f);f.onsubmit=async ev=>{ev.preventDefault();b.disabled=true;try{await post(url,Object.fromEntries(new FormData(f)));await plans(kind,loader);}catch(e){alert(e.message);b.disabled=false;}};for(const r of rows){const c=add(p,'','div');c.className='admin-item';add(c,r.title,'h4');add(c,r.description);add(c,r.starts_at+' — '+r.ends_at+' · '+(r.archived_at?'Архив':'Черновик'));if(!r.archived_at){const x=add(c,'В архив','button');x.type='button';x.onclick=async()=>{if(!confirm('Перенести в архив?'))return;try{await post(url+'/'+r.id+'/archive',{});await plans(kind,loader);}catch(e){alert(e.message);}};}}}catch(e){add(p,'Ошибка: '+e.message);}}
+ window.loadOwnerPromotions=()=>plans('promotion','loadOwnerPromotionPlans');window.loadOwnerMaintenance=()=>plans('maintenance','loadOwnerMaintenancePlans');
+ window.loadOwnerFinance=async()=>{const p=target();try{const r=await window.adminFetch('/api/admin/finance-preview');if(p.dataset.loader!=='loadOwnerFinance')return;p.replaceChildren();add(p,'Подтверждённый доход: нет данных');add(p,'Платежи не подключены');add(p,'Черновики рекламы: '+r.drafts);add(p,'Плановая стоимость черновиков: '+(r.planned_kopecks/100).toLocaleString('ru-RU')+' ₽');add(p,'Плановая стоимость не является доходом.');}catch(e){add(p,'Ошибка: '+e.message);}};
+ window.loadOwnerBackups=async()=>{const p=target();try{const r=await window.adminFetch('/api/admin/system-health');if(p.dataset.loader!=='loadOwnerBackups')return;p.replaceChildren();add(p,'Последняя локальная копия приложения: '+(r.latest_backup_at||'Нет доступных данных'));add(p,'Проверка базы: '+r.db_check);add(p,'Размер базы: '+r.db_size_bytes+' байт');add(p,'Общие серверные архивы и восстановление пока не подключены к этому окну.');}catch(e){add(p,'Ошибка: '+e.message);}};
+ window.loadOwnerAssistants=()=>{const p=target();p.replaceChildren();add(p,'Управление ИИ-помощниками из приложения не подключено.');add(p,'Автоматический запуск не предусмотрен в этом разделе.');for(const t of ['Координатор','Разработчик','Дизайнер','Аналитик','Маркетолог'])add(p,t+' — статус не проверен');};
+})();
+
+
+(function(){
+ const root=()=>document.getElementById('adminWindowContent');
+ const labels={approve:'Одобрение розыгрышей',reject:'Отклонение розыгрышей',unpublish:'Снятие розыгрышей с публикации',delete_empty:'Удаление заявок без истории',users_view:'Просмотр пользователей',stats_view:'Просмотр статистики',blocks_add:'Добавление в чёрный список',blocks_revoke:'Снятие ограничений',reports:'Рассмотрение жалоб',support:'Ответы на обращения',moderator_assign:'Назначение модераторов',moderator_remove:'Снятие модераторов',moderator_edit:'Изменение прав модераторов'};
+ const add=(p,t,tag='p')=>{const n=document.createElement(tag);n.textContent=t;p.append(n);return n;};
+ const btn=(p,t,fn)=>{const n=add(p,t,'button');n.type='button';n.className='create-btn';n.onclick=async()=>{n.disabled=true;try{await fn();}catch(e){alert(e.message);}finally{n.disabled=false;}};return n;};
+ const post=(path,data)=>window.adminFetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+ window.loadOwnerModerators=async function(){
+  const p=root();if(!p)return;
+  try{
+   const d=await window.adminFetch('/api/admin/moderators');
+   if(p.dataset.loader!=='loadOwnerModerators')return;
+   p.replaceChildren();const rights=new Set(d.rights);
+   add(p,'Индивидуальные права модераторов','h3');
+   const editor=add(p,'','div');editor.className='admin-item';
+   function form(row){
+    editor.replaceChildren();
+    add(editor,row?'Изменить права':'Назначить модератора','h4');
+    const id=document.createElement('input');id.placeholder='MAX ID';id.inputMode='numeric';id.value=row?.user_id||'';id.readOnly=!!row;editor.append(id);
+    const checks=[];
+    for(const [k,t] of Object.entries(labels)){
+     if(!rights.has(k)||(!d.owner&&k.startsWith('moderator_')))continue;
+     const l=add(editor,'','label');l.style.cssText='display:flex;align-items:center;gap:8px;padding:5px 0';
+     const c=document.createElement('input');c.type='checkbox';c.style.cssText='width:20px;height:20px;flex:none';c.value=k;c.checked=!!row?.permissions.includes(k);l.append(c,document.createTextNode(t));checks.push(c);
+    }
+    btn(editor,row?'Сохранить права':'Назначить модератора',async()=>{
+     const permissions=checks.filter(c=>c.checked).map(c=>c.value);
+     if(!permissions.length)throw Error('Выберите права');
+     if(!confirm((row?'Изменить права':'Назначить модератора')+' MAX ID '+id.value+'?'))return;
+     await post('/api/admin/moderators',{user_id:id.value,permissions});await window.loadOwnerModerators();
+    });
+   }
+   if(rights.has('moderator_assign'))form(null);else editor.hidden=true;
+   for(const row of d.rows){
+    const c=add(p,'','div');c.className='admin-item';add(c,'MAX ID: '+row.user_id,'h4');
+    add(c,row.permissions.map(k=>labels[k]||k).join(' · '));
+    if(rights.has('moderator_edit'))btn(c,'Изменить права',()=>{editor.hidden=false;form(row);editor.scrollIntoView({block:'start'});});
+    if(rights.has('moderator_remove'))btn(c,'Снять модератора',async()=>{if(!confirm('Снять модератора '+row.user_id+'?'))return;await post('/api/admin/moderators/remove',{user_id:row.user_id});await window.loadOwnerModerators();});
+   }
+   if(!d.rows.length)add(p,'Назначенных модераторов пока нет.');
+   if(d.owner)btn(p,'Журнал действий',async()=>{const rows=await window.adminFetch('/api/admin/moderators/audit');const j=add(p,'','div');add(j,'Последние действия','h4');for(const r of rows)add(j,r.created_at+' UTC · '+r.actor_id+' · '+({assign:'Назначение',edit:'Изменение прав',remove:'Снятие',report_close:'Закрытие жалобы',feedback_reply:'Ответ',feedback_close:'Закрытие обращения'}[r.action]||r.action)+' · '+r.target_id);if(!rows.length)add(j,'Записей пока нет.');});
+  }catch(e){p.textContent='Ошибка: '+e.message;}
+ };
+ window.loadModeratorReview=async function(status='pending',offset=0){
+  const p=root();try{const session=await window.adminFetch('/api/auth/session');const rights=session.moderator_permissions||[];const has=k=>rights.includes(k);const allowed=[];if(has('approve')||has('reject')||has('delete_empty'))allowed.push('pending');if(has('delete_empty'))allowed.push('rejected');if(has('unpublish'))allowed.push('active','suspended');if(!allowed.includes(status))status=allowed[0];if(!status)throw Error('Нет доступа');const page=await window.adminFetchPage('/api/admin/giveaways?status='+status+'&offset='+offset);if(p.dataset.loader!=='loadModeratorReview')return;p.replaceChildren();const names={pending:'Новые заявки',rejected:'Отклонённые',active:'Активные',suspended:'Приостановленные'};for(const k of allowed)btn(p,names[k],()=>window.loadModeratorReview(k));for(const r of page.rows){const c=add(p,'','div');c.className='admin-item';add(c,r.title||'Без названия','h4');add(c,'Приз: '+(r.prize||'—'));add(c,'Условия: '+(r.description||'—'));add(c,'Победителей: '+r.winners_count);add(c,'Организатор: '+r.organizer_id);if(r.channel_url)add(c,'Канал: '+r.channel_url);add(c,'Окончание: '+r.end_date+' '+r.end_time);if(status==='pending'&&has('approve'))btn(c,'Одобрить',async()=>{if(confirm('Одобрить розыгрыш?')){await post('/api/admin/giveaways/'+r.id+'/status',{status:'active'});await window.loadModeratorReview(status,offset);}});if((status==='pending'&&has('reject'))||(['active','suspended'].includes(status)&&has('unpublish')))btn(c,status==='pending'?'Отклонить':'Снять с публикации',async()=>{const reason=prompt('Укажите причину');if(!reason)return;await post('/api/admin/giveaways/'+r.id+'/status',{status:'rejected',reason});await window.loadModeratorReview(status,offset);});if(['pending','rejected'].includes(status)&&has('delete_empty')&&Number(r.participants)===0)btn(c,'Удалить заявку',async()=>{if(!confirm('Удалить заявку без истории?'))return;await window.adminFetch('/api/admin/giveaways/'+r.id,{method:'DELETE'});await window.loadModeratorReview(status,offset);});}if(!page.rows.length)add(p,'Записей нет.');if(offset)btn(p,'К началу',()=>window.loadModeratorReview(status));if(page.hasMore)btn(p,'Следующая страница',()=>window.loadModeratorReview(status,page.nextOffset));}catch(e){p.textContent='Ошибка: '+e.message;}
+ };
+ window.loadModeratorStats=async()=>{const p=root();try{const d=await window.adminFetch('/api/admin/moderator-stats');if(p.dataset.loader!=='loadModeratorStats')return;p.replaceChildren();for(const [k,t] of Object.entries({users:'Пользователи',pending:'На модерации',active:'Активные розыгрыши',completed:'Завершённые',participants:'Участия'}))add(p,t+': '+d[k]);}catch(e){p.textContent=e.message;}};
+ window.loadModeratorBlocks=async()=>{const p=root();try{const s=await window.adminFetch('/api/auth/session'),r=s.moderator_permissions||[],rows=await window.adminFetch('/api/admin/blocks');if(p.dataset.loader!=='loadModeratorBlocks')return;p.replaceChildren();if(r.includes('blocks_add')){const kind=document.createElement('select');for(const [v,t] of [['organizer','Организатор'],['channel','Канал']]){const o=add(kind,t,'option');o.value=v;}const id=document.createElement('input'),reason=document.createElement('input');id.placeholder='ID';reason.placeholder='Причина';p.append(kind,id,reason);btn(p,'Добавить ограничение',async()=>{if(!confirm('Добавить ограничение?'))return;await post('/api/admin/blocks',{kind:kind.value,target_id:id.value,reason:reason.value});await window.loadModeratorBlocks();});}for(const b of rows){const c=add(p,'','div');c.className='admin-item';add(c,b.platform+' · '+b.kind+' · '+b.target_id);add(c,b.reason);add(c,b.revoked_at?'Снято':'Действует');if(!b.revoked_at&&r.includes('blocks_revoke'))btn(c,'Снять ограничение',async()=>{const reason=prompt('Причина снятия');if(!reason)return;await post('/api/admin/blocks/'+b.id+'/revoke',{reason});await window.loadModeratorBlocks();});}if(!rows.length)add(p,'Ограничений нет.');}catch(e){p.textContent=e.message;}};
+ window.loadModeratorPanel=async function(){
+  const p=root();try{const s=await window.adminFetch('/api/auth/session');const r=s.moderator_permissions||[];if(p.dataset.loader!=='loadModeratorPanel')return;p.replaceChildren();add(p,'Доступные инструменты','h3');if(r.some(x=>['approve','reject','unpublish','delete_empty'].includes(x)))btn(p,'Розыгрыши',()=>window.openAdminWindow('Розыгрыши','loadModeratorReview'));if(r.includes('reports'))btn(p,'Жалобы',()=>window.openAdminWindow('Жалобы','loadAdminReports'));if(r.includes('support'))btn(p,'Обращения',()=>window.openAdminWindow('Обращения','loadAdminFeedback'));if(r.includes('users_view'))btn(p,'Пользователи',()=>window.openAdminWindow('Пользователи','loadAdminUsers'));if(r.includes('stats_view'))btn(p,'Статистика',()=>window.openAdminWindow('Статистика','loadModeratorStats'));if(r.some(x=>['blocks_add','blocks_revoke'].includes(x)))btn(p,'Чёрный список',()=>window.openAdminWindow('Чёрный список','loadModeratorBlocks'));if(r.some(x=>x.startsWith('moderator_')))btn(p,'Модераторы',()=>window.openAdminWindow('Модераторы','loadOwnerModerators'));}catch(e){p.textContent='Ошибка: '+e.message;}
+ };
+ async function init(){try{await window.rgAuthReady;if(window.RG_IS_ADMIN||!window.RG_AUTH_TOKEN)return;const s=await window.adminFetch('/api/auth/session');if(!s.moderator_permissions?.length)return;if(document.getElementById('rgModeratorEntry'))return;const b=document.createElement('button');b.id='rgModeratorEntry';b.type='button';b.textContent='Панель модератора';b.style.cssText='position:fixed;top:12px;right:12px;z-index:1000;background:#191919;color:#e5c27c;border:1px solid #b78a43;border-radius:12px;padding:10px;font-size:13px';b.onclick=()=>window.openAdminWindow('Панель модератора','loadModeratorPanel');document.body.append(b);}catch{}}
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
+})();
+
+
+(function(){
+ const places={home:'Главная Mini App',catalog:'Каталог',promotion:'Продвижение розыгрышей',max:'MAX',vk:'VK',site:'Сайт'};
+ const add=(p,t,tag='p')=>{const n=document.createElement(tag);n.textContent=t;p.append(n);return n;};
+ const post=(url,data)=>window.adminFetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+ const btn=(p,t,fn)=>{const b=add(p,t,'button');b.type='button';b.className='create-btn';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){alert(e.message);}finally{b.disabled=false;}};return b;};
+ const field=(p,k,t,type='text',value='')=>{const l=add(p,t,'label'),i=document.createElement('input');i.name=k;i.type=type;if(type!=='file')i.value=value;l.append(i);return i;};
+ const fileData=f=>new Promise((resolve,reject)=>{if(!f||!['image/jpeg','image/png','image/webp'].includes(f.type)||f.size>2621440){reject(Error('Выберите JPG, PNG или WebP до 2,5 МБ'));return;}const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('Не удалось прочитать изображение'));r.readAsDataURL(f);});
+ window.loadAdminAdvertising=async function(){
+ const box=document.getElementById('adminWindowContent');if(!box)return;
+ try{
+ const rows=await window.adminFetch('/api/admin/advertising');if(box.dataset.loader!=='loadAdminAdvertising')return;box.replaceChildren();
+ add(box,'Главная Mini App — рабочее рекламное место. Остальные площадки — черновики. Оплата не подключена.');
+ const form=add(box,'','form');form.className='admin-item';add(form,'Новое размещение','h4');
+ for(const [k,t,type] of [['title','Название','text'],['price','Стоимость, ₽','number'],['starts_at','Начало (МСК)','date'],['ends_at','Окончание (МСК)','date'],['region','Регион (пусто — все)','text'],['target_url','HTTPS-ссылка','url']]){const i=field(form,k,t,type);i.required=['title','price','starts_at','ends_at'].includes(k);if(k==='price'){i.min='0';i.step='0.01';i.value='0';}}
+ const label=add(form,'Рекламное место','label'),select=document.createElement('select');select.name='placement';for(const [k,v] of Object.entries(places)){const o=add(select,v,'option');o.value=k;}label.append(select);
+ const submit=add(form,'Создать размещение','button');submit.type='submit';submit.className='create-btn';
+ form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{const d=Object.fromEntries(new FormData(form));d.price_kopecks=Math.round(Number(d.price)*100);await post('/api/admin/advertising',d);await window.loadAdminAdvertising();}catch(e){alert(e.message);submit.disabled=false;}};
+ const today=new Date(Date.now()+10800000).toISOString().slice(0,10);
+ for(const r of rows){
+ const c=add(box,'','div');c.className='admin-item';add(c,r.title,'h4');
+ const state=r.status==='archived'?'Архив':r.enabled?(r.starts_at>today?'Запланировано':r.ends_at<today?'Завершено':'Показ разрешён'):'Черновик / выключено';
+ add(c,(places[r.placement]||r.placement)+' · '+state);
+ add(c,r.starts_at+' — '+r.ends_at+' · '+(r.region||'Все регионы'));add(c,'Стоимость: '+(r.price_kopecks/100).toLocaleString('ru-RU')+' ₽');
+ add(c,'Показы: '+r.views+' · Переходы: '+r.clicks+' · CTR: '+(r.views?(100*r.clicks/r.views).toFixed(1):'0')+'%');
+ if(r.advertiser)add(c,'Рекламодатель: '+r.advertiser);if(r.erid)add(c,'ERID: '+r.erid);
+ if(r.status==='archived')continue;
+ const details=add(c,'','details');add(details,r.has_image?'Заменить баннер':'Загрузить баннер','summary');
+ const advertiser=field(details,'advertiser','Рекламодатель','text',r.advertiser||''),erid=field(details,'erid','ERID','text',r.erid||'');
+ const image=field(details,'image','Изображение JPG, PNG, WebP до 2,5 МБ','file');image.accept='image/jpeg,image/png,image/webp';
+ const preview=document.createElement('img');preview.style.cssText='max-width:100%;max-height:120px;object-fit:contain;display:none';details.append(preview);image.onchange=async()=>{try{preview.src=await fileData(image.files[0]);preview.style.display='block';}catch(e){preview.style.display='none';alert(e.message);}};
+ btn(details,'Сохранить баннер',async()=>{if(r.enabled&&!confirm('Замена баннера остановит показ до повторного включения. Продолжить?'))return;await post('/api/admin/advertising/'+r.id+'/creative',{image:await fileData(image.files[0]),advertiser:advertiser.value,erid:erid.value});await window.loadAdminAdvertising();});
+ if(r.has_image&&r.placement==='home')btn(c,r.enabled?'Остановить показ':'Включить показ',async()=>{if(!confirm(r.enabled?'Остановить показ?':'Разрешить показ в выбранные даты и регионе?'))return;await post('/api/admin/advertising/'+r.id+'/enabled',{enabled:!r.enabled});await window.loadAdminAdvertising();window.rgRefreshCommercialBanner?.();});
+ btn(c,'В архив',async()=>{if(!confirm('Перенести размещение в архив?'))return;await post('/api/admin/advertising/'+r.id+'/archive',{});await window.loadAdminAdvertising();window.rgRefreshCommercialBanner?.();});
+ }
+ }catch(e){box.textContent='Ошибка: '+e.message;}
+ };
+ let original=null,observer=null,seq=0;
+ window.rgRefreshCommercialBanner=async function(){
+  const n=document.getElementById('rgCommercialBanner');if(!n)return;
+  if(!original)original=n.innerHTML;
+  const generation=++seq;observer?.disconnect();n.onclick=null;n.removeAttribute('role');n.removeAttribute('tabindex');n.onkeydown=null;n.innerHTML=original;
+  try{
+   await window.rgAuthReady;if(!window.RG_AUTH_TOKEN)return;
+   const response=await fetch('/api/advertising/home',{cache:'no-store'});if(!response.ok)return;const {ad}=await response.json();if(generation!==seq||!ad)return;
+   n.replaceChildren();n.style.position='relative';n.setAttribute('role','button');n.setAttribute('tabindex','0');n.setAttribute('aria-label','Реклама: '+ad.title);
+   const img=document.createElement('img');img.alt=ad.title;img.style.cssText='position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#191919';n.append(img);
+   const mark=add(n,'Реклама · '+ad.advertiser+' · ERID: '+ad.erid,'span');mark.style.cssText='position:absolute;bottom:0;left:0;right:0;background:#000c;color:white;font:9px/12px sans-serif;padding:1px 5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;z-index:1';mark.title=mark.textContent;
+   let viewed=false,pending=null;
+   const view=()=>{if(viewed)return Promise.resolve(true);if(pending)return pending;pending=fetch('/api/advertising/'+ad.id+'/view',{method:'POST',cache:'no-store'}).then(r=>{viewed=r.ok;return viewed;}).catch(()=>false).finally(()=>{pending=null;});return pending;};
+   img.onload=()=>{if(generation!==seq)return;if('IntersectionObserver' in window){observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting&&e.intersectionRatio>=0.5)&&!document.hidden)view();},{threshold:[0.5]});observer.observe(n);}else if(n.getBoundingClientRect().height>0&&!document.hidden)view();};
+   img.onerror=()=>{if(generation===seq){n.innerHTML=original;n.onclick=null;n.removeAttribute('role');n.removeAttribute('tabindex');n.onkeydown=null;}};
+   img.src=ad.image;
+   let clicking=false;
+   n.onclick=async()=>{if(clicking)return;clicking=true;try{if(!await view())throw Error('Размещение недоступно');const r=await fetch('/api/advertising/'+ad.id+'/click',{method:'POST',cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error||'Реклама недоступна');const u=new URL(d.url);if(u.protocol!=='https:')throw Error('Недопустимая ссылка');if(window.WebApp?.openLink)window.WebApp.openLink(u.href);else window.location.assign(u.href);}catch(e){alert(e.message);}finally{clicking=false;}};
+   n.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();n.click();}};
+  }catch{}
+ };
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>window.rgRefreshCommercialBanner(),{once:true});else window.rgRefreshCommercialBanner();
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)window.rgRefreshCommercialBanner();});
+})();
+
+
+(function(){
+ const root=()=>document.getElementById('adminWindowContent');
+ const add=(p,t,tag='p')=>{const n=document.createElement(tag);n.textContent=t;p.append(n);return n;};
+ const post=(url,data)=>window.adminFetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+ const btn=(p,t,fn)=>{const b=add(p,t,'button');b.type='button';b.className='create-btn';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){alert(e.message);}finally{b.disabled=false;}};return b;};
+ const input=(p,name,type,val='')=>{const l=add(p,name,'label'),i=document.createElement('input');i.type=type;i.value=val;l.append(i);return i;};
+ const asMsk=v=>Date.parse(v+'+03:00');
+ const format=v=>new Date(v).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'});
+ const oldPlans=window.loadOwnerPromotions;
+ window.loadOwnerPromotionPlans=oldPlans;
+ window.loadOwnerPromotions=async function(){
+  const p=root();try{const d=await window.adminFetch('/api/admin/bonus-campaigns');if(p.dataset.loader!=='loadOwnerPromotions')return;p.replaceChildren();
+  add(p,'Акции и бонусные номерки','h3');
+  add(p,'Акции утверждаются владельцем до публикации розыгрыша. Утверждение фиксирует сроки, лимиты и условия. Начисления начинаются только в установленный период в опубликованном розыгрыше.');
+  const form=add(p,'','div');form.className='admin-item';add(form,'Новая акция','h4');
+  const label=add(form,'Механика','label'),kind=document.createElement('select');for(const [v,t] of [['referral','Приглашение друга (+1 номерок)'],['active','⭐ Активный участник (+2 номерка)']]){const o=add(kind,t,'option');o.value=v;}label.append(kind);
+  const title=input(form,'Название','text','Приглашение друга'),id=input(form,'ID целевого розыгрыша','number'),start=input(form,'Начало (МСК)','datetime-local'),finish=input(form,'Окончание (МСК)','datetime-local'),cap=input(form,'Лимит номерков на участника','number','2'),threshold=input(form,'Участие в завершённых розыгрышах за период (пилотный критерий)','number','1');
+  threshold.parentElement.hidden=true;
+  kind.onchange=()=>{title.value=kind.value==='active'?'⭐ Активный участник':'Приглашение друга';threshold.parentElement.hidden=kind.value!=='active';};
+  btn(form,'Сохранить черновик акции',async()=>{const body={kind:kind.value,title:title.value,giveaway_id:Number(id.value),starts_ms:asMsk(start.value),ends_ms:asMsk(finish.value),cap:Number(cap.value),threshold:Number(threshold.value)};if(!confirm('Сохранить условия акции без запуска начислений?'))return;await post('/api/admin/bonus-campaigns',body);await window.loadOwnerPromotions();});
+  for(const r of d.rows){const c=add(p,'','div');c.className='admin-item';add(c,r.title,'h4');add(c,'Розыгрыш: '+(r.giveaway_title||'—')+' · ID '+r.giveaway_id);add(c,format(r.starts_ms)+' — '+format(r.ends_ms)+' МСК');add(c,'+'+r.reward+' номерка · лимит '+r.cap+' · '+({finished:'Архив',draft:'Черновик',scheduled:'Утверждено',paused:'Приостановлено'}[r.state]||r.state));if(r.kind==='active')add(c,'Порог: '+r.threshold+' завершённых розыгрышей');add(c,'Начислено в журнале: '+r.recorded_bonus);if(r.state==='draft')btn(c,'Утвердить акцию',async()=>{if(confirm('Подтвердить условия, сроки и лимит акции? Розыгрыш не будет опубликован автоматически.')){await post('/api/admin/bonus-campaigns/'+r.id+'/schedule',{confirmed:true});await window.loadOwnerPromotions();}});if(['draft','scheduled'].includes(r.state))btn(c,'В архив',async()=>{if(confirm('Архивировать акцию? После публикации изменение невозможно.')){await post('/api/admin/bonus-campaigns/'+r.id+'/archive',{confirmed:true});await window.loadOwnerPromotions();}});}
+  if(!d.rows.length)add(p,'Черновиков бонусных акций пока нет.');
+  btn(p,'🥇 Топ-организатор полугодия',()=>window.openAdminWindow('Топ-организатор полугодия','loadOwnerBonusRanking'));
+  if(typeof oldPlans==='function')btn(p,'Дополнительные и временные акции',()=>window.openAdminWindow('Дополнительные и временные акции','loadOwnerPromotionPlans'));
+  }catch(e){p.textContent='Ошибка: '+e.message;}
+ };
+ window.loadOwnerBonusRanking=async function(){
+ const p=root();p.replaceChildren();add(p,'Предварительный рейтинг. Награды автоматически не выдаются.');
+ const year=input(p,'Год','number',String(new Date().getFullYear())),l=add(p,'Полугодие','label'),half=document.createElement('select');for(const [v,t] of [['1','Январь — июнь'],['2','Июль — декабрь']]){const o=add(half,t,'option');o.value=v;}half.value=new Date().getMonth()<6?'1':'2';l.append(half);
+ const results=add(p,'','div');
+ async function load(){const d=await window.adminFetch('/api/admin/bonus-organizer-ranking?year='+encodeURIComponent(year.value)+'&half='+half.value);if(p.dataset.loader!=='loadOwnerBonusRanking')return;results.replaceChildren();add(results,d.criterion);for(const [i,r] of d.rows.entries()){const c=add(results,'','div');c.className='admin-item';add(c,(i+1)+'. '+(r.first_name||r.organizer_id),'h4');add(c,'Завершено: '+r.completed+' · Уникальных допущенных: '+r.eligible_users);}if(!d.rows.length)add(results,'За выбранный период нет завершённых розыгрышей с протоколом.');}
+ btn(p,'Показать рейтинг',load);try{await load();}catch(e){results.textContent=e.message;}
+ };
+
+})();
+
+
+(function(){
+ const root=()=>document.getElementById('adminWindowContent');
+ const add=(p,t,tag='p')=>{const n=document.createElement(tag);n.textContent=t;p.append(n);return n;};
+ const post=(url,data)=>window.adminFetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+ const btn=(p,t,fn)=>{const b=add(p,t,'button');b.type='button';b.className='create-btn';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){alert(e.message);}finally{b.disabled=false;}};return b;};
+ const field=(p,title,type,value='')=>{const l=add(p,title,'label'),i=document.createElement('input');i.type=type;i.value=value;l.append(i);return i;};
+ const select=(p,title,options,value)=>{const l=add(p,title,'label'),s=document.createElement('select');for(const [v,t] of Object.entries(options)){const o=add(s,t,'option');o.value=v;}if(value)s.value=value;l.append(s);return s;};
+ const rub=n=>(Number(n)/100).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽';
+ const kopecks=v=>{if(!/^\d{1,9}([.,]\d{1,2})?$/.test(v.trim()))throw Error('Введите сумму в рублях, не более двух знаков после запятой');const [a,b='']=v.trim().replace(',','.').split('.');const n=Number(a)*100+Number(b.padEnd(2,'0'));if(!Number.isSafeInteger(n)||n>10000000000)throw Error('Сумма превышает допустимую');return n;};
+ const categories={hosting:'Сервер и хостинг',domain:'Домены',advertising:'Реклама',services:'Услуги',other:'Прочее',organizer:'Инструменты организаторов'};
+ const time=v=>new Date(v).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК';
+ const nowMsk=()=>new Date(Date.now()+10800000).toISOString().slice(0,16);
+ window.loadOwnerFinance=async function(){
+  const p=root();try{const d=await window.adminFetch('/api/admin/finance');if(p.dataset.loader!=='loadOwnerFinance')return;p.replaceChildren();add(p,'Финансы','h3');add(p,'Платежи не подключены. Доходы показываются только по зарегистрированным подтверждённым платежам. Расходы — по внесённым владельцем операциям.');
+  const period=select(p,'Период (МСК)',{today:'Сегодня',month:'Текущий месяц',year:'Текущий год',all:'Всё время'},'month');
+  const stats=add(p,'','div');stats.className='admin-item';
+  function render(){stats.replaceChildren();const r=d.periods[period.value];add(stats,'Получено: '+(r.payment_entries?rub(r.received):'Нет подтверждённых операций'));add(stats,'Возвраты: '+(r.payment_entries?rub(r.refunded):'Нет подтверждённых операций'));add(stats,'Доход за вычетом возвратов: '+(r.payment_entries?rub(r.net_revenue):'—'));add(stats,'Учтённые расходы: '+rub(r.expenses));add(stats,'Сальдо зарегистрированных операций: '+rub(r.net_after_expenses));}
+  period.onchange=render;render();
+  const plan=add(p,'','div');plan.className='admin-item';add(plan,'Плановые рекламные размещения','h4');add(plan,'Неархивированных записей: '+d.planned.count);add(plan,'Плановая стоимость: '+rub(d.planned.amount));add(plan,'Не входит в подтверждённый доход.');
+  btn(p,'Добавить оплаченный расход',()=>window.openAdminWindow('Учёт расходов','loadOwnerExpense'));
+  btn(p,'История операций',()=>window.openAdminWindow('История операций','loadOwnerFinanceEntries'));
+  btn(p,'Тарифы и платные услуги',()=>window.openAdminWindow('Тарифы и платные услуги','loadOwnerTariffs'));
+  }catch(e){p.textContent='Ошибка: '+e.message;}
+ };
+ window.loadOwnerExpense=async function(){
+  const p=root();p.replaceChildren();add(p,'Указывайте только фактически оплаченные расходы. Запись не выполняет денежный перевод.');
+  const category=select(p,'Категория',{hosting:categories.hosting,domain:categories.domain,advertising:categories.advertising,services:categories.services,other:categories.other});
+  const amount=field(p,'Сумма, ₽','text'),date=field(p,'Дата и время оплаты (МСК)','datetime-local',nowMsk()),reference=field(p,'Номер операции / чека','text'),desc=field(p,'Назначение расхода','text');
+  amount.inputMode='decimal';reference.maxLength=200;desc.maxLength=1000;
+  btn(p,'Записать оплаченный расход',async()=>{const n=kopecks(amount.value),occurred=Date.parse(date.value+'+03:00');if(n<=0||!Number.isFinite(occurred)||!reference.value.trim()||!desc.value.trim())throw Error('Заполните все поля');if(!confirm('Подтверждаете фактическую оплату '+rub(n)+'?'))return;await post('/api/admin/finance/expense',{category:category.value,amount_kopecks:n,occurred_ms:occurred,reference:reference.value,description:desc.value,confirmed:true});await window.openAdminWindow('Финансы','loadOwnerFinance');});
+ };
+ window.loadOwnerFinanceEntries=async function(before){
+  const p=root();try{const d=await window.adminFetch('/api/admin/finance/entries'+(before?'?before='+encodeURIComponent(before):''));if(p.dataset.loader!=='loadOwnerFinanceEntries')return;p.replaceChildren();add(p,'История зарегистрированных операций','h3');if(!d.rows.length)add(p,'Операций пока нет.');
+  const types={payment:'Оплата',refund:'Возврат',expense:'Расход',expense_reverse:'Исправление расхода'};
+  for(const r of d.rows){const c=add(p,'','div');c.className='admin-item';add(c,(types[r.kind]||r.kind)+' · '+rub(r.amount),'h4');add(c,(categories[r.category]||r.category)+' · '+time(r.occurred_ms));add(c,r.description);add(c,'№ '+r.id+' · '+r.reference);if(r.related_id)add(c,'Исходная операция № '+r.related_id);if(r.kind==='expense')btn(c,'Исправить ошибочную запись',async()=>{const reason=prompt('Причина исправления записи');if(!reason||!confirm('Добавить компенсирующую запись? Исходный расход сохранится.'))return;await post('/api/admin/finance/expense-reverse',{id:r.id,description:reason,confirmed:true});await window.loadOwnerFinanceEntries();});}
+  if(before)btn(p,'К началу',()=>window.loadOwnerFinanceEntries());if(d.next)btn(p,'Следующая страница',()=>window.loadOwnerFinanceEntries(d.next));
+  }catch(e){p.textContent='Ошибка: '+e.message;}
+ };
+ window.loadOwnerTariffs=async function(editId){
+  const p=root();try{const d=await window.adminFetch('/api/admin/finance');if(p.dataset.loader!=='loadOwnerTariffs')return;p.replaceChildren();add(p,'Базовые розыгрыши — бесплатно. Расширенные инструменты и реклама — черновики тарифов. Сохранение не включает продажи.');
+  const edit=d.tariffs.find(r=>r.id===editId&&!r.archived_at),form=add(p,'','div');form.className='admin-item';add(form,edit?'Редактирование тарифа':'Новый черновик','h4');
+  const title=field(form,'Название','text',edit?.title||''),kind=select(form,'Категория',{organizer:'Инструменты организаторов',advertising:'Рекламные размещения'},edit?.kind),desc=field(form,'Описание','text',edit?.description||''),price=field(form,'Цена, ₽ (пусто — не утверждена)','text',edit?.price_kopecks!=null?String(edit.price_kopecks/100):''),days=field(form,'Срок, дней (необязательно)','number',edit?.duration_days??'');
+  price.inputMode='decimal';days.min='1';days.max='3650';title.maxLength=200;desc.maxLength=2000;
+  btn(form,'Сохранить черновик',async()=>{await post('/api/admin/finance/tariffs',{id:edit?.id,title:title.value,kind:kind.value,description:desc.value,price_kopecks:price.value.trim()?kopecks(price.value):null,duration_days:days.value?Number(days.value):null});await window.loadOwnerTariffs();});
+  if(edit)btn(form,'Отменить редактирование',()=>window.loadOwnerTariffs());
+  for(const r of d.tariffs){const c=add(p,'','div');c.className='admin-item';add(c,r.title,'h4');add(c,r.archived_at?'Архив':'Черновик');add(c,r.price_kopecks==null?'Цена не утверждена':rub(r.price_kopecks));if(r.duration_days)add(c,'Срок: '+r.duration_days+' дн.');if(r.description)add(c,r.description);if(!r.archived_at){btn(c,'Редактировать',()=>window.loadOwnerTariffs(r.id));btn(c,'В архив',async()=>{if(confirm('Архивировать черновик?')){await post('/api/admin/finance/tariffs/'+r.id+'/archive',{});await window.loadOwnerTariffs();}});}}
+  }catch(e){p.textContent='Ошибка: '+e.message;}
+ };
+})();
+
+
+(function(){
+ const root=()=>document.getElementById('adminWindowContent');
+ const add=(p,t,tag='p')=>{const n=document.createElement(tag);n.textContent=t;p.append(n);return n;};
+ const post=(url,data)=>window.adminFetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+ const btn=(p,t,fn)=>{const b=add(p,t,'button');b.type='button';b.className='create-btn';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){alert(e.message);}finally{b.disabled=false;}};return b;};
+ const field=(p,t,type,value='')=>{const l=add(p,t,'label'),i=document.createElement('input');i.type=type;i.value=value;l.append(i);return i;};
+ const labels={create:'Создание новых розыгрышей',ads:'Рекламные показы'};
+ const fmt=v=>new Date(v).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК';
+ const local=v=>new Date(v+10800000).toISOString().slice(0,16);
+ const old=window.loadOwnerMaintenance;
+ window.loadOwnerMaintenancePlans=old;
+ window.loadOwnerMaintenance=async function(){
+  const p=root();try{const d=await window.adminFetch('/api/admin/maintenance');if(p.dataset.loader!=='loadOwnerMaintenance')return;p.replaceChildren();add(p,'Технические работы','h3');add(p,'Ограничения включаются и заканчиваются автоматически. Действующие розыгрыши, участие, жеребьёвка и история сохраняются.');
+  const summary=add(p,'','div');summary.className='admin-item';add(summary,'Активные розыгрыши: '+d.active_draws);add(summary,'Заявки на модерации: '+d.pending_draws);add(summary,'Разрешённые рекламные размещения: '+d.enabled_ads);
+  for(const [k,t] of Object.entries(labels)){const r=d.rows.find(x=>x.feature===k&&!x.cancelled_at&&x.starts_ms<=d.now_ms&&x.ends_ms>d.now_ms);add(summary,t+': '+(r?'Приостановлено до '+fmt(r.ends_ms):'Доступно'));}
+  const form=add(p,'','div');form.className='admin-item';add(form,'Запланировать ограничение','h4');
+  const l=add(form,'Функция','label'),select=document.createElement('select');for(const [v,t] of Object.entries(labels)){const o=add(select,t,'option');o.value=v;}l.append(select);
+  const reason=field(form,'Причина для пользователей','text'),start=field(form,'Начало (МСК)','datetime-local',local(d.now_ms)),end=field(form,'Окончание (МСК)','datetime-local',local(d.now_ms+3600000));reason.maxLength=300;
+  const preview=add(form,'');const update=()=>{preview.textContent=select.value==='create'?'Новые заявки временно не принимаются в боте и Mini App. Участие в действующих розыгрышах и их завершение продолжаются.':'Показ баннеров и переходы временно отключаются. Рекламные записи и ранее накопленная статистика сохраняются.';};select.onchange=update;update();
+  btn(form,'Запланировать технические работы',async()=>{const a=Date.parse(start.value+'+03:00'),b=Date.parse(end.value+'+03:00');if(!reason.value.trim()||!Number.isFinite(a)||!Number.isFinite(b)||b<=a)throw Error('Проверьте причину и сроки');if(!confirm(labels[select.value]+': '+fmt(a)+' — '+fmt(b)+'?'))return;await post('/api/admin/maintenance',{feature:select.value,reason:reason.value,starts_ms:a,ends_ms:b,confirmed:true});await window.loadOwnerMaintenance();window.rgRefreshMaintenanceNotice?.();});
+  add(p,'История и расписание','h4');for(const r of d.rows){const c=add(p,'','div');c.className='admin-item';add(c,labels[r.feature],'h4');add(c,r.reason);add(c,fmt(r.starts_ms)+' — '+fmt(r.ends_ms));add(c,r.cancelled_at?'Отменено':r.ends_ms<=d.now_ms?'Завершено':r.starts_ms>d.now_ms?'Запланировано':'Активно');add(c,'Автор: '+r.actor_id);if(!r.cancelled_at&&r.ends_ms>d.now_ms)btn(c,'Отменить ограничение',async()=>{if(confirm('Отменить ограничение и восстановить функцию?')){await post('/api/admin/maintenance/'+r.id+'/cancel',{confirmed:true});await window.loadOwnerMaintenance();window.rgRefreshMaintenanceNotice?.();}});}
+  if(!d.rows.length)add(p,'Запланированных ограничений нет.');
+  add(p,'Участие, регистрация и платные инструменты: отдельные переключатели пока недоступны.');
+  btn(p,'Черновики планов обслуживания',()=>window.openAdminWindow('Планы обслуживания','loadOwnerMaintenancePlans'));
+  }catch(e){p.textContent='Ошибка: '+e.message;}
+ };
+ window.rgRefreshMaintenanceNotice=async function(){
+  try{await window.rgAuthReady;if(!window.RG_AUTH_TOKEN)return;const r=await fetch('/api/maintenance/status',{cache:'no-store'});if(!r.ok)return;const d=await r.json();let n=document.getElementById('rgMaintenanceNotice');if(!d.active?.length){n?.remove();return;}const banner=document.getElementById('rgCommercialBanner');if(!banner)return;if(!n){n=document.createElement('div');n.id='rgMaintenanceNotice';n.style.cssText='padding:8px;margin:0 0 7px;border:1px solid #ad8a43;border-radius:8px;font-size:12px;color:#e5cc91';banner.before(n);}n.textContent=d.active.map(x=>'Технические работы: '+labels[x.feature]+'. '+x.reason+' До '+fmt(x.ends_ms)).join(' • ');if(d.active.some(x=>x.feature==='ads'))window.rgRefreshCommercialBanner?.();}catch{}
+ };
+ const refresh=()=>window.rgRefreshMaintenanceNotice();
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',refresh,{once:true});else refresh();
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden){refresh();window.rgRefreshCommercialBanner?.();}});
+ setInterval(()=>{if(!document.hidden){refresh();window.rgRefreshCommercialBanner?.();}},60000);
+})();
+
+
+(function(){
+ window.loadOwnerBackups=async function(){
+  const p=document.getElementById('adminWindowContent');if(!p)return;
+  const add=(t,tag='p')=>{const n=document.createElement(tag);n.textContent=t;p.append(n);return n;};
+  const date=v=>v?new Date(v).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК':'Нет данных';
+  try{const d=await window.adminFetch('/api/admin/backup-status');if(p.dataset.loader!=='loadOwnerBackups')return;p.replaceChildren();add('Резервные копии','h3');add(d.ok?'Последняя проверка: успешно':'Последняя проверка: не подтверждена');add('Тестовый контур · ежедневно 03:15 МСК');add('Последняя успешная копия: '+date(d.latest));add('Размер: '+(d.bytes==null?'—':(d.bytes/1048576).toFixed(2)+' МиБ'));add('Архивов: '+(d.count??'—'));add('Хранение: '+(d.retention_days??14)+' суток');add('Проверено файлов: '+(d.files_verified??'—'));add('Проверка восстановления: '+(d.restore_verified?'Архив распакован, контрольные суммы и SQLite проверены':'Нет подтверждения'));if(d.failed_at)add('Последняя ошибка: '+date(d.failed_at));add('Архив содержит код, зависимости, тестовую базу и изображения. Токены и внешняя инфраструктура в этот архив не включены.');add('Автоматическое восстановление работающего сервиса из Mini App отключено.');add('Копии находятся на том же VPS. Внешнее хранилище не подключено.');}catch(e){p.textContent='Ошибка: '+e.message;}
+ };
+})();
+
+(function(){
+ async function request(url,body){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Ошибка');return d;}
+ window.rgBonusInvite=async id=>{try{const d=await request('/api/bonuses/invite',{giveaway_id:id});prompt('Код приглашения. Друг должен ввести его до участия в розыгрыше.',d.code);}catch(e){showNotice(e.message);}};
+ window.rgClaimActive=async id=>{try{const d=await request('/api/bonuses/claim-active',{giveaway_id:id});showNotice(d.awarded?'Начислено номерков: '+d.awarded:'Пока нет нового бонуса');await window.loadParticipationsCards?.();}catch(e){showNotice(e.message);}};
+ window.rgAcceptBonusInvite=async()=>{const code=prompt('Введите код приглашения');if(!code)return;try{const d=await request('/api/bonuses/accept',{code});showNotice('Приглашение принято. Вступите в розыгрыш.');if(typeof window.openContestPage==='function')window.openContestPage(d.giveaway_id);}catch(e){showNotice(e.message);}};
+})();
+
+(function(){
+ const previous=window.loadProfile;
+ if(typeof previous!=='function')return;
+ window.loadProfile=async function(...args){
+  await previous.apply(this,args);
+  const stats=document.getElementById('profileStats');
+  document.getElementById('rgAcceptReferralButton')?.remove();
+  if(!stats||!window.RG_AUTH_TOKEN||window.RG_APP_MODE!=='contestant')return;
+  try{
+   const r=await fetch('/api/bonuses/status',{cache:'no-store'});if(!r.ok)return;const d=await r.json();if(!d.referral_available||document.getElementById('rgAcceptReferralButton'))return;
+   const b=document.createElement('button');b.id='rgAcceptReferralButton';b.type='button';b.className='secondary';b.textContent='Ввести код приглашения';b.onclick=()=>window.rgAcceptBonusInvite();stats.after(b);
+  }catch{}
+ };
+})();
+
+
+(function(){
+ const root=()=>document.getElementById('adminWindowContent');
+ const add=(p,t,tag='p')=>{const n=document.createElement(tag);n.textContent=t;p.append(n);return n;};
+ const btn=(p,t,fn)=>{const b=add(p,t,'button');b.type='button';b.className='create-btn secondary';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){alert(e.message);}finally{b.disabled=false;}};return b;};
+ const field=(p,t,type='text')=>{const l=add(p,t,'label'),i=document.createElement('input');i.type=type;l.append(i);return i;};
+ const post=(path,b)=>window.adminFetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+ const date=v=>new Date(v).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК';
+ window.loadOwnerOrganizerAccess=async function(){
+  const p=root();try{const d=await window.adminFetch('/api/admin/organizer-access');if(p.dataset.loader!=='loadOwnerOrganizerAccess')return;p.replaceChildren();add(p,'Доступ к инструментам организаторов','h3');add(p,'Пока доступна расширенная аналитика. Выдача тестового доступа не является оплатой и не увеличивает выручку.');
+  const tariffs=d.tariffs.filter(t=>Number.isInteger(t.duration_days)&&t.duration_days>0);
+  if(tariffs.length){
+   const f=add(p,'','div');f.className='admin-item';const uid=field(f,'MAX ID');uid.inputMode='numeric';
+   const l=add(f,'Тариф','label'),select=document.createElement('select');l.append(select);for(const t of tariffs){const o=add(select,t.title+' · '+t.duration_days+' дн.','option');o.value=t.id;}
+   const limit=field(f,'Лимит розыгрышей для аналитики','number');limit.min='1';limit.max='1000';const reason=field(f,'Причина выдачи тестового доступа');reason.maxLength=300;
+   let key=crypto.randomUUID();
+   btn(f,'Выдать тестовый доступ',async()=>{if(!confirm('Выдать доступ без оплаты?'))return;await post('/api/admin/organizer-access',{user_id:uid.value.trim(),tariff_id:Number(select.value),draw_limit:Number(limit.value),reason:reason.value,request_key:key,confirmed:true});await window.loadOwnerOrganizerAccess();});
+  }else add(p,'Сначала создайте черновик тарифа организатора с указанным сроком действия.');
+  for(const a of d.rows){const c=add(p,'','div');c.className='admin-item';const active=!a.revoked_ms&&a.ends_ms>Date.now();add(c,a.title+' · MAX ID '+a.user_id,'h4');add(c,a.revoked_ms?'Отозван':active?'Действует':'Истёк');add(c,date(a.starts_ms)+' — '+date(a.ends_ms));add(c,'Использовано розыгрышей: '+a.used_draws+' / '+a.draw_limit);add(c,a.reason);if(active)btn(c,'Отозвать доступ',async()=>{const reason=prompt('Причина отзыва');if(!reason||!confirm('Отозвать расширенный доступ? Базовые розыгрыши сохранятся.'))return;await post('/api/admin/organizer-access/'+a.id+'/revoke',{reason,confirmed:true});await window.loadOwnerOrganizerAccess();});}
+  if(!d.rows.length)add(p,'Выданных доступов пока нет.');
+  }catch(e){p.textContent='Ошибка: '+e.message;}
+ };
+ const originalTariffs=window.loadOwnerTariffs;
+ window.loadOwnerTariffs=async function(...args){await originalTariffs.apply(this,args);const p=root();if(p?.dataset.loader==='loadOwnerTariffs')btn(p,'Управление доступом организаторов',()=>window.openAdminWindow('Доступ организаторов','loadOwnerOrganizerAccess'));};
+ async function api(url,body){const r=await fetch(url,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Ошибка');return d;}
+ window.rgOpenOrganizerAnalytics=async function(){
+  const p=window.openProfileWindow('Расширенная аналитика','organizer_analytics');if(!p)return;
+  try{const d=await api('/api/organizer/access');if(p.dataset.section!=='organizer_analytics')return;p.replaceChildren();const a=d.rows.find(x=>!x.revoked_ms&&x.starts_ms<=d.now_ms&&x.ends_ms>d.now_ms);
+   if(!a){add(p,'Расширенный доступ не активен. Базовые функции доступны бесплатно.');return;}
+   add(p,a.title,'h3');add(p,'Действует до '+date(a.ends_ms));add(p,'Использовано: '+a.used_draws+' / '+a.draw_limit+' розыгрышей');
+   const id=field(p,'ID вашего розыгрыша','number');id.min='1';const result=add(p,'','div');
+   btn(p,'Показать аналитику',async()=>{if(!confirm('Открытие статистики нового розыгрыша использует одну единицу лимита. Продолжить?'))return;const x=await api('/api/organizer/analytics',{giveaway_id:Number(id.value)});if(p.dataset.section!=='organizer_analytics')return;result.replaceChildren();add(result,x.giveaway.title,'h4');add(result,'Зафиксированных просмотров: '+x.recorded_views);add(result,'Уникальных зрителей: '+x.unique_viewers);add(result,'Участников: '+x.participants);add(result,'Использовано розыгрышей: '+x.used_draws+' / '+x.draw_limit);add(result,'Просмотры по дням (МСК)','h4');for(const day of x.daily)add(result,day.day+' — '+day.views);if(!x.daily.length)add(result,'Нет зарегистрированных просмотров.');});
+  }catch(e){p.textContent='Ошибка: '+e.message;}
+ };
+ const previous=window.loadProfile;
+ if(typeof previous==='function')window.loadProfile=async function(...args){await previous.apply(this,args);document.getElementById('rgOrganizerAnalyticsEntry')?.remove();const s=document.getElementById('profileStats');if(!s||!window.RG_AUTH_TOKEN||window.RG_APP_MODE!=='organizer')return;const b=document.createElement('button');b.type='button';b.id='rgOrganizerAnalyticsEntry';b.className='secondary';b.textContent='Расширенная аналитика';b.onclick=()=>window.rgOpenOrganizerAnalytics();s.after(b);};
+})();
+
+
+(function(){
+ const root=()=>document.getElementById('adminWindowContent');
+ const add=(p,t,tag='p')=>{const n=document.createElement(tag);n.textContent=t;p.append(n);return n;};
+ const btn=(p,t,fn)=>{const b=add(p,t,'button');b.type='button';b.className='create-btn secondary';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){alert(e.message);}finally{b.disabled=false;}};return b;};
+ const post=(path,b)=>window.adminFetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+ const num=v=>Number(v||0).toLocaleString('ru-RU');
+ const oldAnalytics=window.loadOwnerAnalytics;
+ window.loadOwnerAnalytics=async function(){
+  await oldAnalytics();const p=root();if(!p||p.dataset.loader!=='loadOwnerAnalytics')return;
+  btn(p,'Динамика активности',()=>window.openAdminWindow('Динамика активности','loadOwnerAnalyticsPeriods'));
+ };
+ window.loadOwnerAnalyticsPeriods=async function(days=30){
+  const p=root();try{const d=await window.adminFetch('/api/admin/analytics?days='+days);if(p.dataset.loader!=='loadOwnerAnalyticsPeriods')return;p.replaceChildren();add(p,'Динамика активности','h3');add(p,'События, зарегистрированные сервисом. Текущий день ещё не завершён. Часовой пояс — МСК.');
+  for(const n of [7,30,90])btn(p,n+' дней',()=>window.loadOwnerAnalyticsPeriods(n));
+  const c=add(p,'','div');c.className='admin-item';add(c,'Просмотры: '+num(d.current.views));add(c,'Уникальные зрители: '+num(d.current.unique_viewers));add(c,'Нажатия «Участвовать»: '+num(d.current.join_clicks));add(c,'Зарегистрированные участия: '+num(d.actual_joins));add(c,'Просмотры за предыдущий период: '+num(d.previous.views));add(c,'Уникальные зрители за предыдущий период: '+num(d.previous.unique_viewers));
+  for(const r of [...d.daily].reverse()){const row=add(p,'','div');row.className='admin-item';add(row,r.day,'b');add(row,'Просмотры: '+num(r.views)+' · Нажатия: '+num(r.join_clicks)+' · Участия: '+num(r.joins));}
+  }catch(e){p.textContent='Ошибка: '+e.message;}
+ };
+ const originalSystem=window.loadAdminSystem;
+ window.loadAdminSystem=async function(...args){
+  await originalSystem.apply(this,args);const p=root();if(!p||p.dataset.loader!=='loadAdminSystem')return;
+  btn(p,'Очередь уведомлений',()=>window.openAdminWindow('Очередь уведомлений','loadOwnerNotificationQueue'));
+ };
+ window.loadOwnerNotificationQueue=async function(status='uncertain'){
+  const p=root();try{const [h,rows]=await Promise.all([window.adminFetch('/api/admin/notification-health'),window.adminFetch('/api/admin/notifications?status='+encodeURIComponent(status))]);if(p.dataset.loader!=='loadOwnerNotificationQueue')return;p.replaceChildren();
+  add(p,h.worker_recent?'Обработчик очереди отвечает':'Нет свежего подтверждения работы обработчика','h3');if(h.last_tick_ms)add(p,'Последняя проверка: '+new Date(h.last_tick_ms).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК');
+  const labels={pending:'Ожидают',sending:'Отправляются',sent:'Отправлены',failed:'Отказ',uncertain:'Доставка не подтверждена',dismissed:'Закрыты без повтора'};
+  for(const k of Object.keys(labels))btn(p,labels[k]+' · '+num(h.counts[k]),()=>window.loadOwnerNotificationQueue(k));
+  add(p,'Выбрано: '+labels[status],'h4');
+  if(!rows.length)add(p,'Нет записей.');
+  for(const r of rows){const c=add(p,'','div');c.className='admin-item';add(c,'№ '+r.id+' · MAX ID '+r.user_id,'b');add(c,r.created_at+' UTC · попыток: '+r.attempts);if(r.last_error)add(c,r.last_error);if(status==='failed'&&r.attempts<20)btn(c,'Повторить после отказа',async()=>{if(confirm('Вернуть уведомление в очередь?')){await post('/api/admin/notifications/'+r.id+'/retry',{});await window.loadOwnerNotificationQueue(status);}});if(status==='uncertain')btn(c,'Закрыть без повторной отправки',async()=>{if(confirm('Закрыть запись? Доставка останется неподтверждённой.')){await post('/api/admin/notifications/'+r.id+'/dismiss',{confirmed:true});await window.loadOwnerNotificationQueue(status);}});}
+  }catch(e){p.textContent='Ошибка: '+e.message;}
+ };
 })();

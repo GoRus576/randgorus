@@ -48,8 +48,14 @@ async function reportGiveaway(id) {
   } catch(e) { showNotice(e.message || 'Ошибка жалобы'); }
 }
 
+function rgBonusRulesBlock(g){
+ const rules=Array.isArray(g.bonus_rules)?g.bonus_rules:[];
+ if(!rules.length)return '';
+ const fmt=v=>new Date(Number(v)).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'});
+ return '<div class="conditions"><b>🎟 Дополнительные номерки</b><p>Один основной номерок на участника. Один человек может выиграть только один раз.</p>'+rules.map(r=>'<p><b>'+escapeHtml(r.title)+'</b> · +'+Number(r.reward)+' за '+(r.kind==='referral'?'подтверждённое участие приглашённого друга':'участие в '+Number(r.threshold)+' завершённых розыгрышах за период акции')+' · лимит '+Number(r.cap)+'<br>'+escapeHtml(fmt(r.starts_ms))+' — '+escapeHtml(fmt(r.ends_ms))+' МСК</p>').join('')+(g.is_participant?'<p>Ваших номерков: '+Number(g.total_tickets??1)+'</p>':'')+'</div>';
+}
 function rgFairnessCommitmentBlock(g) {
-  if (Number(g.draw_protocol_version || 1) !== 2 || !g.draw_seed_commitment) return '';
+  if (![2,3].includes(Number(g.draw_protocol_version || 1)) || !g.draw_seed_commitment) return '';
   const when = g.draw_seed_committed_at ? '<br><small>Зафиксирован: '+escapeHtml(g.draw_seed_committed_at)+'</small>' : '';
   return '<div class="fairness-proof"><b>🔐 Код честности розыгрыша</b><p>Commitment заранее зафиксирован до участия и не меняется после появления участников.</p><code>'+escapeHtml(g.draw_seed_commitment)+'</code>'+when+'</div>';
 }
@@ -61,10 +67,11 @@ function rgResultsBlock(g) {
   const audit=results.audit;
   const auditHtml=audit?'<small class="result-audit">Протокол: '+escapeHtml(audit.draw_uuid||'—')+' · всего участников: '+Number(audit.participants_count||0)+(audit.eligibility_verified?' · допущено после проверки подписки: '+Number(audit.eligible_participants_count||0)+' · не допущено: '+Number(audit.ineligible_participants_count||0):' · исторический формат: повторная проверка подписки при жеребьёвке ещё не применялась')+'</small>':'<small class="result-audit">Исторический конкурс: электронный протокол жеребьёвки не сохранён.</small>';
   let proofHtml='';
-  if(audit&&Number(audit.protocol_version||1)===2&&audit.draw_commitment&&audit.draw_seed_reveal){
+  if(audit&&[2,3].includes(Number(audit.protocol_version||1))&&audit.draw_commitment&&audit.draw_seed_reveal){
     proofHtml='<details class="fairness-proof"><summary>🔎 Проверка честности</summary><p><b>Алгоритм:</b> '+escapeHtml(audit.algorithm||'—')+'</p><p><b>Commitment:</b><br><code>'+escapeHtml(audit.draw_commitment)+'</code></p><p><b>Reveal seed:</b><br><code>'+escapeHtml(audit.draw_seed_reveal)+'</code></p><p><b>Хэш всех участников:</b><br><code>'+escapeHtml(audit.participants_hash||'—')+'</code></p><p><b>Хэш допущенных:</b><br><code>'+escapeHtml(audit.eligible_participants_hash||'—')+'</code></p><p><b>Итоговая случайность:</b><br><code>'+escapeHtml(audit.draw_randomness_hash||'—')+'</code></p><p><b>Хэш входных данных:</b><br><code>'+escapeHtml(audit.draw_material_hash||'—')+'</code></p></details>';
   }
-  return '<div class="giveaway-results"><b>🏆 Результаты</b>'+winnerHtml+auditHtml+proofHtml+'</div>';
+  const bonusProof=Number(audit?.protocol_version)===3?'<p>Номерков: '+Number(audit.total_ticket_count)+' · допущено: '+Number(audit.eligible_ticket_count)+'</p><p>Хэш распределения номерков: <code>'+escapeHtml(audit.bonus_weights_hash||'')+'</code></p>':'';
+  return '<div class="giveaway-results"><b>🏆 Результаты</b>'+winnerHtml+auditHtml+proofHtml+bonusProof+'</div>';
 }
 
 function rgGrowthPrizeBlock(g) {
@@ -87,7 +94,7 @@ async function show(id) {
       '<div class="modaltitle">'+escapeHtml(g.title||'Без названия')+'</div>'+
       '<div class="modalmeta"><div>🎁 Приз: <strong>'+escapeHtml(g.prize||'Не указан')+'</strong></div><div>🏆 Победителей: <strong>'+Number(g.winners_count||1)+'</strong></div><div>👥 Участников: <strong>'+Number(g.participants||0).toLocaleString('ru-RU')+'</strong></div><div>⏳ Окончание: <strong>'+escapeHtml(g.end_date||'—')+(g.end_time?' '+escapeHtml(g.end_time)+rgTimezoneLabel(g):'')+'</strong></div></div>'+rgGrowthPrizeBlock(g)+
       '<div class="conditions"><b>📋 Условия участия</b><br>'+escapeHtml(g.description||'Условия участия не указаны.')+'</div>'+
-      rgFairnessCommitmentBlock(g) + rgResultsBlock(g) + rgParticipationAction(g) + rgReportAction(g) + chatBtn;
+      rgBonusRulesBlock(g) + rgFairnessCommitmentBlock(g) + rgResultsBlock(g) + rgParticipationAction(g) + rgReportAction(g) + chatBtn;
     document.getElementById('modal').classList.add('show');
   } catch (e) { showNotice('Ошибка соединения с сервером'); }
 }
@@ -199,7 +206,7 @@ async function openContestPage(id) {
   try {
     const r=await fetch('/api/giveaways/'+Number(id)), g=await r.json(); if(!r.ok)throw Error(g.error||'Ошибка получения данных');
     await window.rgAuthReady;
-    box.innerHTML=rgGiveawayPhoto(g,'contest-photo')+'<h1 class="contest-title">'+escapeHtml(g.title||'Без названия')+'</h1><div class="contest-meta"><div>🎁 Приз<strong>'+escapeHtml(g.prize||'Не указан')+'</strong></div><div>🏆 Победителей<strong>'+Number(g.winners_count||1)+'</strong></div><div>👥 Участников<strong>'+Number(g.participants||0).toLocaleString('ru-RU')+'</strong></div><div>⏳ Окончание<strong>'+escapeHtml(g.end_date||'Дата уточняется')+(g.end_time?' '+escapeHtml(g.end_time)+rgTimezoneLabel(g):'')+'</strong></div></div><div class="contest-description"><b>📋 Условия участия</b><p>'+escapeHtml(g.description||'Условия участия не указаны.')+'</p></div>'+rgFairnessCommitmentBlock(g)+rgResultsBlock(g)+rgParticipationAction(g)+rgReportAction(g)+(g.is_participant?'<button class="chat-organizer-btn" onclick="openGiveawayChat('+Number(g.id)+')">💬 НАПИСАТЬ ОРГАНИЗАТОРУ</button>':'');
+    box.innerHTML=rgGiveawayPhoto(g,'contest-photo')+'<h1 class="contest-title">'+escapeHtml(g.title||'Без названия')+'</h1><div class="contest-meta"><div>🎁 Приз<strong>'+escapeHtml(g.prize||'Не указан')+'</strong></div><div>🏆 Победителей<strong>'+Number(g.winners_count||1)+'</strong></div><div>👥 Участников<strong>'+Number(g.participants||0).toLocaleString('ru-RU')+'</strong></div><div>⏳ Окончание<strong>'+escapeHtml(g.end_date||'Дата уточняется')+(g.end_time?' '+escapeHtml(g.end_time)+rgTimezoneLabel(g):'')+'</strong></div></div><div class="contest-description"><b>📋 Условия участия</b><p>'+escapeHtml(g.description||'Условия участия не указаны.')+'</p></div>'+rgBonusRulesBlock(g)+rgFairnessCommitmentBlock(g)+rgResultsBlock(g)+rgParticipationAction(g)+rgReportAction(g)+(g.is_participant?'<button class="chat-organizer-btn" onclick="openGiveawayChat('+Number(g.id)+')">💬 НАПИСАТЬ ОРГАНИЗАТОРУ</button>':'');
     window.scrollTo(0,0);
   } catch(e){ box.innerHTML='<div class="contest-loading">'+escapeHtml(e.message||'Не удалось открыть конкурс')+'</div>'; }
 }

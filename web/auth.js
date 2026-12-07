@@ -60,7 +60,8 @@
   window.fetch=async function(input,init={}){
     const url=typeof input==='string'?input:(input?.url||'');
     const localApi=typeof url==='string' && (url.startsWith('/api/') || url.startsWith(location.origin+'/api/'));
-    const authApi=typeof url==='string' && url.includes('/api/auth/');
+    const authPath=localApi?new URL(url,location.origin).pathname:'';
+    const authApi=['/api/auth/max','/api/auth/admin-code'].includes(authPath);
     if(localApi && !authApi){
       await window.rgAuthReady;
       const headers=new Headers(init.headers || (typeof input!=='string' ? input.headers : undefined) || {});
