@@ -5,9 +5,9 @@ export function createAds(db){
  CREATE TABLE IF NOT EXISTS rg_ad_seen(ad_id INTEGER NOT NULL,day TEXT NOT NULL,viewer TEXT NOT NULL,kind TEXT NOT NULL,PRIMARY KEY(ad_id,day,viewer,kind));`);
  const day=()=>new Date(Date.now()+10800000).toISOString().slice(0,10);
  const norm=x=>String(x||'').trim().toLocaleLowerCase('ru-RU').replace(/ё/g,'е');
- const eligible=(r,region,today=day())=>!!r&&r.status==='draft'&&r.placement==='home'&&r.enabled===1&&r.starts_at<=today&&r.ends_at>=today&&(!norm(r.region)||norm(r.region)===norm(region));
+ const eligible=(r,region,today=day())=>!!r&&r.status==='draft'&&['home','catalog'].includes(r.placement)&&r.enabled===1&&r.starts_at<=today&&r.ends_at>=today&&(!norm(r.region)||norm(r.region)===norm(region));
  const read=id=>db.prepare('SELECT p.*,c.enabled,c.advertiser,c.erid,c.mime,c.image FROM rg_ad_placements p JOIN rg_ad_creatives c ON c.ad_id=p.id WHERE p.id=?').get(id);
- const pick=region=>db.prepare("SELECT p.*,c.enabled,c.advertiser,c.erid,c.mime,c.image FROM rg_ad_placements p JOIN rg_ad_creatives c ON c.ad_id=p.id WHERE p.status='draft' AND p.placement='home' AND c.enabled=1 AND p.starts_at<=? AND p.ends_at>=? ORDER BY p.id").all(day(),day()).find(r=>eligible(r,region));
+ const pick=(region,placement='home')=>db.prepare("SELECT p.*,c.enabled,c.advertiser,c.erid,c.mime,c.image FROM rg_ad_placements p JOIN rg_ad_creatives c ON c.ad_id=p.id WHERE p.status='draft' AND p.placement=? AND c.enabled=1 AND p.starts_at<=? AND p.ends_at>=? ORDER BY p.id").all(placement,day(),day()).find(r=>eligible(r,region));
  const record=db.transaction((id,viewer,kind,region)=>{
   const row=read(id);if(!eligible(row,region))return false;
   const today=day();if(kind==='click'&&!db.prepare("SELECT 1 FROM rg_ad_seen WHERE ad_id=? AND day=? AND viewer=? AND kind='view'").get(id,today,viewer))return false;

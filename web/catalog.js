@@ -47,7 +47,7 @@ function ensureHotContestStyles(){
 
 function renderCatalog(items){
   const c=document.getElementById('catalog');if(!c)return;
-  if(!items.length){c.innerHTML='<div class="empty">Розыгрыши пока не найдены</div>';return;}
+  if(!items.length){c.innerHTML='<div class="empty">Розыгрыши пока не найдены</div>';window.rgRefreshCatalogAd?.();return;}
   c.innerHTML='';
   items.forEach(g=>{
     const ended=!!g.ended&&g.status==='active';
@@ -67,6 +67,7 @@ function renderCatalog(items){
     more.type='button';more.className='create-btn secondary catalog-more';more.textContent='ПОКАЗАТЬ ЕЩЁ';
     more.onclick=()=>loadCatalog(false);c.appendChild(more);
   }
+  window.rgRefreshCatalogAd?.();
 }
 
 function escapeHtml(v){return String(v).replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[s]));}
@@ -82,3 +83,35 @@ document.addEventListener('DOMContentLoaded',async()=>{
 });
 
 async function loadStats(){try{const r=await fetch('/api/stats',{cache:'no-store'});const s=await r.json();if(!r.ok)return;document.getElementById('completedCount').textContent=Number(s.completed||0).toLocaleString('ru-RU');document.getElementById('participantsCount').textContent=Number(s.participants||0).toLocaleString('ru-RU');document.getElementById('winnersCount').textContent=Number(s.winners||0).toLocaleString('ru-RU');window.RG_GROWTH_BANNER={prize:Number(s.growth_prize_rub||0),max:Number(s.growth_max_rub||10000),users:Number(s.unique_participants||0),target:Number(s.growth_target_participants||5000)};if(typeof window.rgRefreshGrowthBanner==='function')window.rgRefreshGrowthBanner();}catch(e){}}
+
+
+// One marked advertising card after the second giveaway, only in a populated catalog.
+let catalogAdGeneration=0,catalogAdObserver=null;
+window.rgRefreshCatalogAd=async function(){
+  const root=document.getElementById('catalog');
+  if(!root)return;
+  const generation=++catalogAdGeneration;
+  catalogAdObserver?.disconnect();catalogAdObserver=null;
+  root.querySelector('.rg-catalog-ad')?.remove();
+  if(root.querySelectorAll('article.card').length<3)return;
+  try{
+    await window.rgAuthReady;if(!window.RG_AUTH_TOKEN||generation!==catalogAdGeneration)return;
+    const r=await fetch('/api/advertising/catalog',{cache:'no-store'});
+    if(!r.ok||generation!==catalogAdGeneration)return;
+    const {ad}=await r.json();if(!ad||generation!==catalogAdGeneration)return;
+    const cards=root.querySelectorAll('article.card');if(cards.length<3)return;
+    const n=document.createElement('button');n.type='button';n.className='rg-catalog-ad';n.setAttribute('aria-label','Реклама: '+ad.title);
+    const img=document.createElement('img');img.alt=ad.title;img.decoding='async';
+    const mark=document.createElement('span');mark.className='rg-catalog-ad-label';mark.textContent='Реклама · '+ad.advertiser+' · ERID: '+ad.erid;
+    const heading=document.createElement('span');heading.className='rg-catalog-ad-title';heading.textContent=ad.title;
+    n.append(img,heading,mark);
+    let viewed=false,pending=null,clicking=false,loaded=false;
+    const current=()=>generation===catalogAdGeneration&&n.isConnected;
+    const visible=()=>{const b=n.getBoundingClientRect(),p=root.getBoundingClientRect();return current()&&!document.hidden&&document.getElementById('homeView')?.classList.contains('active')&&b.height>0&&Math.max(0,Math.min(b.bottom,p.bottom,innerHeight)-Math.max(b.top,p.top,0))>=b.height*.5;};
+    const view=()=>{if(!current()||!loaded||!visible())return Promise.resolve(false);if(viewed)return Promise.resolve(true);if(pending)return pending;pending=fetch('/api/advertising/'+ad.id+'/view',{method:'POST',cache:'no-store'}).then(r=>{viewed=r.ok;return viewed;}).catch(()=>false).finally(()=>{pending=null;});return pending;};
+    img.onload=()=>{if(!current())return;loaded=true;if('IntersectionObserver' in window){catalogAdObserver=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting&&e.intersectionRatio>=.5))void view();},{root,threshold:[.5]});catalogAdObserver.observe(n);}else void view();};
+    img.onerror=()=>{if(current()){catalogAdObserver?.disconnect();n.remove();}};
+    n.onclick=async()=>{if(clicking||!current())return;clicking=true;try{if(!await view()||!current())throw Error('Размещение недоступно');const r=await fetch('/api/advertising/'+ad.id+'/click',{method:'POST',cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error||'Реклама недоступна');const u=new URL(d.url);if(u.protocol!=='https:'||u.username||u.password)throw Error('Недопустимая ссылка');if(window.WebApp?.openLink)window.WebApp.openLink(u.href);else window.location.assign(u.href);}catch(e){if(typeof showNotice==='function')showNotice(e.message);}finally{clicking=false;}};
+    cards[1].after(n);img.src=ad.image;
+  }catch{}
+};

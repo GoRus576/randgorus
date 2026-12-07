@@ -2262,7 +2262,7 @@ window.loadAdminAdvertising=async function(){
  const box=document.getElementById('adminWindowContent');if(!box)return;
  try{
  const rows=await window.adminFetch('/api/admin/advertising');if(box.dataset.loader!=='loadAdminAdvertising')return;box.replaceChildren();
- add(box,'Главная Mini App — рабочее рекламное место. Остальные площадки — черновики. Оплата не подключена.');
+ add(box,'Главная Mini App и Каталог — рабочие рекламные места. Остальные площадки — черновики. Оплата не подключена.');
  const form=add(box,'','form');form.className='admin-item';add(form,'Новое размещение','h4');
  for(const [k,t,type] of [['title','Название','text'],['price','Стоимость, ₽','number'],['starts_at','Начало (МСК)','date'],['ends_at','Окончание (МСК)','date'],['region','Регион (пусто — все)','text'],['target_url','HTTPS-ссылка','url']]){const i=field(form,k,t,type);i.required=['title','price','starts_at','ends_at'].includes(k);if(k==='price'){i.min='0';i.step='0.01';i.value='0';}}
  const label=add(form,'Рекламное место','label'),select=document.createElement('select');select.name='placement';for(const [k,v] of Object.entries(places)){const o=add(select,v,'option');o.value=k;}label.append(select);
@@ -2282,13 +2282,14 @@ window.loadAdminAdvertising=async function(){
  const image=field(details,'image','Изображение JPG, PNG, WebP до 2,5 МБ','file');image.accept='image/jpeg,image/png,image/webp';
  const preview=document.createElement('img');preview.style.cssText='max-width:100%;max-height:120px;object-fit:contain;display:none';details.append(preview);image.onchange=async()=>{try{preview.src=await fileData(image.files[0]);preview.style.display='block';}catch(e){preview.style.display='none';alert(e.message);}};
  btn(details,'Сохранить баннер',async()=>{if(r.enabled&&!confirm('Замена баннера остановит показ до повторного включения. Продолжить?'))return;await post('/api/admin/advertising/'+r.id+'/creative',{image:await fileData(image.files[0]),advertiser:advertiser.value,erid:erid.value});await window.loadAdminAdvertising();});
- if(r.has_image&&r.placement==='home')btn(c,r.enabled?'Остановить показ':'Включить показ',async()=>{if(!confirm(r.enabled?'Остановить показ?':'Разрешить показ в выбранные даты и регионе?'))return;await post('/api/admin/advertising/'+r.id+'/enabled',{enabled:!r.enabled});await window.loadAdminAdvertising();window.rgRefreshCommercialBanner?.();});
+ if(r.has_image&&['home','catalog'].includes(r.placement))btn(c,r.enabled?'Остановить показ':'Включить показ',async()=>{if(!confirm(r.enabled?'Остановить показ?':'Разрешить показ в выбранные даты и регионе?'))return;await post('/api/admin/advertising/'+r.id+'/enabled',{enabled:!r.enabled});await window.loadAdminAdvertising();window.rgRefreshCommercialBanner?.();});
  btn(c,'В архив',async()=>{if(!confirm('Перенести размещение в архив?'))return;await post('/api/admin/advertising/'+r.id+'/archive',{});await window.loadAdminAdvertising();window.rgRefreshCommercialBanner?.();});
  }
  }catch(e){box.textContent='Ошибка: '+e.message;}
  };
  let original=null,observer=null,seq=0;
  window.rgRefreshCommercialBanner=async function(){
+  window.rgRefreshCatalogAd?.();
   const n=document.getElementById('rgCommercialBanner');if(!n)return;
   if(!original)original=n.innerHTML;
   const generation=++seq;observer?.disconnect();n.onclick=null;n.removeAttribute('role');n.removeAttribute('tabindex');n.onkeydown=null;n.innerHTML=original;

@@ -2187,7 +2187,7 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Внутренняя ошибка сервера' });
 });
 
-// Advertising inventory and explicitly enabled home placements; no payment execution.
+// Advertising inventory and explicitly enabled home and catalog placements; no payment execution.
 db.exec(`CREATE TABLE IF NOT EXISTS rg_ad_placements (
  id INTEGER PRIMARY KEY, title TEXT NOT NULL, placement TEXT NOT NULL,
  price_kopecks INTEGER NOT NULL CHECK(price_kopecks>=0), starts_at TEXT NOT NULL,
@@ -2234,15 +2234,16 @@ app.post('/api/admin/advertising/:id/enabled',(req,res)=>{
  if(typeof enabled!=='boolean')return res.status(400).json({error:'Укажите состояние'});
  const r=ads.read(id);
  if(!r||r.status!=='draft')return res.status(404).json({error:'Загрузите баннер в черновик'});
- if(enabled&&(r.placement!=='home'||r.ends_at<ads.day()||!r.target_url||!r.advertiser||!r.erid))return res.status(409).json({error:'Для показа нужны главная страница, актуальные даты, ссылка, рекламодатель и ERID'});
+ if(enabled&&(!['home','catalog'].includes(r.placement)||r.ends_at<ads.day()||!r.target_url||!r.advertiser||!r.erid))return res.status(409).json({error:'Для показа нужны главная страница или каталог, актуальные даты, ссылка, рекламодатель и ERID'});
  db.transaction(()=>{db.prepare('UPDATE rg_ad_creatives SET enabled=?,updated_at=CURRENT_TIMESTAMP WHERE ad_id=?').run(enabled?1:0,id);moderators.audit(actor.userId,String(id),enabled?'ad_enable':'ad_disable');}).immediate();
  res.json({success:true,enabled});
 });
 function adAudience(req,res){const user=requireUser(req,res);if(!user)return null;const region=db.prepare('SELECT region FROM users WHERE max_user_id=?').get(user.userId)?.region||'';const viewer=crypto.createHmac('sha256',MAX_TOKEN).update('ad:'+ads.day()+':'+user.userId).digest('hex');return {region,viewer};}
-app.get('/api/advertising/home',(req,res)=>{
+app.get('/api/advertising/:placement',(req,res)=>{
+ if(!['home','catalog'].includes(req.params.placement))return res.status(404).json({error:'Рекламное место недоступно'});
  const a=adAudience(req,res);if(!a)return;res.setHeader('Cache-Control','no-store');
  if(maintenance.active('ads'))return res.json({ad:null});
- const r=ads.pick(a.region);if(!r)return res.json({ad:null});
+ const r=ads.pick(a.region,req.params.placement);if(!r)return res.json({ad:null});
  res.json({ad:{id:r.id,title:r.title,advertiser:r.advertiser,erid:r.erid,image:'data:'+r.mime+';base64,'+r.image.toString('base64')}});
 });
 app.post('/api/advertising/:id/view',(req,res)=>{
