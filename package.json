@@ -4,12 +4,13 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node schema-test.mjs && node invariant-test.mjs && node draw-proof-test.mjs && node frontend-test.mjs && node modules-test.mjs && node channel-events-test.mjs && bash smoke-test.sh",
+    "test": "node schema-test.mjs && node invariant-test.mjs && node draw-proof-test.mjs && node frontend-test.mjs && node modules-test.mjs && node channel-events-test.mjs && node http-integration-test.mjs && bash smoke-test.sh",
     "check": "node --check db-schema.js && node --check db-invariants.js && node --check draw-proof.js && node --check frontend-test.mjs && node --check index.js && node --check web/server.js && node --check web/app-fixes.js && node --check web/details.js && node --check web/catalog.js && node --check web/auth.js",
     "test:db": "node schema-test.mjs && node invariant-test.mjs && node draw-proof-test.mjs",
     "test:frontend": "node frontend-test.mjs",
     "test:modules": "node modules-test.mjs",
-    "test:channels": "node channel-events-test.mjs"
+    "test:channels": "node channel-events-test.mjs",
+    "test:http": "node http-integration-test.mjs"
   },
   "keywords": [],
   "author": "",
