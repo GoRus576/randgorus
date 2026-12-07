@@ -159,7 +159,7 @@ try{
  const finance=await call('/api/admin/finance',200,owner);assert.equal(finance.payments_connected,false);assert.equal(finance.tariffs[0].price_kopecks,null);
  await call('/api/admin/payment-sandbox',401);
  await call('/api/admin/payment-sandbox',403,manager);
- const testTariff=(await call('/api/admin/finance/tariffs',200,owner,{title:'QA payment sandbox',kind:'organizer',description:'Synthetic',price_kopecks:4900,duration_days:7})).id;
+ const testTariff=(await call('/api/admin/finance/tariffs',200,owner,{title:'Аналитика Старт',kind:'organizer',description:'Synthetic',price_kopecks:4900,duration_days:7})).id;
  const orderBody={tariff_id:testTariff,expected_amount_kopecks:4900,request_key:'qa-payment-order-0001',confirmed:true};
  await call('/api/admin/payment-sandbox/orders',403,manager,orderBody);
  await call('/api/admin/payment-sandbox/orders',409,owner,{...orderBody,expected_amount_kopecks:4901});
@@ -171,7 +171,7 @@ try{
  await call(resultRoute,403,manager,settle);
  await call(resultRoute,409,owner,{...settle,amount_kopecks:4901});
  await call(resultRoute,400,owner,{...settle,currency:'USD'});
- const paid=await call(resultRoute,200,owner,settle);assert.equal(paid.order.simulated_fulfillment,true);
+ const paid=await call(resultRoute,200,owner,settle);assert.equal(paid.order.simulated_fulfillment,true);assert.equal(paid.order.test_entitlement.service,'analytics_start');assert.equal(paid.order.test_entitlement.units,1);assert.equal(paid.order.test_entitlement.live_activation,false);
  assert.equal((await call(resultRoute,200,owner,settle)).duplicate,true);
  await call(resultRoute,409,owner,{status:'cancelled',confirmed:true});
  const second=(await call('/api/admin/payment-sandbox/orders',200,owner,{...orderBody,request_key:'qa-payment-order-0002'})).order;
