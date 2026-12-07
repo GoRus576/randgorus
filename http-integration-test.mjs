@@ -70,6 +70,22 @@ try{
  await login(100,401,'');
  const owner=(await login(100)).token;
  assert.ok(owner);
+ await call('/api/organizer-referral/status',401);
+ await call('/api/admin/organizer-referral',401);
+ assert.equal((await call('/api/organizer-referral/status',200,owner)).enabled,false);
+ await call('/api/organizer-referral/invite',409,owner,{});
+ await call('/api/admin/organizer-referral/settings',400,owner,{enabled:true});
+ await call('/api/admin/organizer-referral/settings',200,owner,{enabled:true,confirmed:true});
+ const orgCode=(await call('/api/organizer-referral/invite',200,owner,{})).code;
+ assert.match(orgCode,/^[a-f0-9]{32}$/);
+ assert.equal((await call('/api/organizer-referral/invite',200,owner,{})).code,orgCode);
+ await call('/api/organizer-referral/accept',409,owner,{code:orgCode});
+ await call('/api/organizer-referral/accept',400,owner,{code:'invalid'});
+ const orgReport=await call('/api/admin/organizer-referral',200,owner);
+ assert.equal(orgReport.accepted,0);assert.equal(orgReport.rewards_enabled,false);
+ await call('/api/admin/organizer-referral/settings',200,owner,{enabled:false,confirmed:true});
+ await call('/api/organizer-referral/invite',409,owner,{});
+
  await call('/api/bonuses/progress/999999',404,owner);
  await call('/api/bonuses/progress/0',400,owner);
  await call('/api/organizer/ranking?year=2026&half=3',400,owner);
@@ -85,6 +101,8 @@ try{
  const managerRights=['moderator_assign','moderator_edit','moderator_remove','approve','reports'];
  await call('/api/admin/moderators',200,owner,{user_id:'200',permissions:managerRights});
  const manager=(await login(200)).token;
+ await call('/api/admin/organizer-referral',403,manager);
+ await call('/api/admin/organizer-referral/settings',403,manager,{enabled:true,confirmed:true});
  assert.equal((await call('/api/auth/session',200,manager)).is_admin,false);
  const legal=await call('/api/legal/status',200,manager);
  await call('/api/legal/accept',200,manager,{version:legal.version,documents:['agreement','privacy']});

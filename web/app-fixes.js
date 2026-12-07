@@ -126,7 +126,7 @@
     const box=window.openProfileWindow('🎁 Акции','promotions');if(!box)return;
     box.innerHTML='<p class="profile-empty-message">Здесь собраны специальные акции RandGoRus.</p><div class="profile-window-links">'+
       '<button type="button" onclick="showNotice(\'💰 «Приз растёт» активна: каждый участник добавляет 2 ₽. Максимум — 10 000 ₽ при 5 000 участниках.\')">💰 <b>Приз растёт</b><br><small style="display:block;margin-top:5px;color:#e8c56b;font-weight:700">АКТИВНА · +2 ₽ за участника · максимум 10 000 ₽</small></button>'+ 
-      '<button type="button" onclick="showNotice(\'🤝 Акция «Приведи организатора» пока закрыта. Скоро откроем.\')">🤝 <b>Приведи организатора</b><br><small style="display:block;margin-top:5px;color:#8f8f8f;font-weight:700">🔒 СКОРО · акция видна, но участие пока закрыто</small></button>'+
+      '<button type="button" onclick="rgOpenOrganizerReferral()">🤝 <b>Приведи организатора</b><br><small>Условия и статус приглашений</small></button>'+
       '<button type="button" onclick="rgOpenOrganizerRanking()">🥇 <b>Топ-организатор полугодия</b><br><small>Предварительный рейтинг</small></button>'+
       '</div>';
   };
@@ -2384,6 +2384,7 @@ window.loadAdminAdvertising=async function(){
   btn(form,'Сохранить черновик акции',async()=>{const body={kind:kind.value,title:title.value,giveaway_id:Number(id.value),starts_ms:asMsk(start.value),ends_ms:asMsk(finish.value),cap:Number(cap.value),threshold:Number(threshold.value)};if(!confirm('Сохранить условия акции без запуска начислений?'))return;await post('/api/admin/bonus-campaigns',body);await window.loadOwnerPromotions();});
   for(const r of d.rows){const c=add(p,'','div');c.className='admin-item';add(c,r.title,'h4');add(c,'Розыгрыш: '+(r.giveaway_title||'—')+' · ID '+r.giveaway_id);add(c,format(r.starts_ms)+' — '+format(r.ends_ms)+' МСК');add(c,'+'+r.reward+' номерка · лимит '+r.cap+' · '+({finished:'Архив',draft:'Черновик',scheduled:'Утверждено',paused:'Приостановлено'}[r.state]||r.state));if(r.kind==='active')add(c,'Порог: '+r.threshold+' завершённых розыгрышей');add(c,'Начислено в журнале: '+r.recorded_bonus);if(r.state==='draft')btn(c,'Утвердить акцию',async()=>{if(confirm('Подтвердить условия, сроки и лимит акции? Розыгрыш не будет опубликован автоматически.')){await post('/api/admin/bonus-campaigns/'+r.id+'/schedule',{confirmed:true});await window.loadOwnerPromotions();}});if(['draft','scheduled'].includes(r.state))btn(c,'В архив',async()=>{if(confirm('Архивировать акцию? После публикации изменение невозможно.')){await post('/api/admin/bonus-campaigns/'+r.id+'/archive',{confirmed:true});await window.loadOwnerPromotions();}});}
   if(!d.rows.length)add(p,'Черновиков бонусных акций пока нет.');
+  btn(p,'🤝 Приведи организатора',()=>window.openAdminWindow('Приведи организатора','loadOwnerOrganizerReferral'));
   btn(p,'🥇 Топ-организатор полугодия',()=>window.openAdminWindow('Топ-организатор полугодия','loadOwnerBonusRanking'));
   if(typeof oldPlans==='function')btn(p,'Дополнительные и временные акции',()=>window.openAdminWindow('Дополнительные и временные акции','loadOwnerPromotionPlans'));
   }catch(e){p.textContent='Ошибка: '+e.message;}
@@ -2761,4 +2762,36 @@ window.loadAdminAdvertising=async function(){
  };
  const oldProfile=window.loadProfile;
  if(typeof oldProfile==='function')window.loadProfile=async function(...args){await oldProfile.apply(this,args);document.getElementById('rgExtraChannelDraftsEntry')?.remove();const s=document.getElementById('rgOrganizerAnalyticsEntry');if(!s||!window.RG_AUTH_TOKEN||window.RG_APP_MODE!=='organizer')return;const b=document.createElement('button');b.id='rgExtraChannelDraftsEntry';b.type='button';b.className='secondary';b.textContent='Дополнительные каналы MAX';b.onclick=()=>window.rgOpenExtraChannelDrafts();s.after(b);};
+})();
+
+(function(){
+ const add=(p,t,tag='p')=>{const el=document.createElement(tag);el.textContent=t;p.append(el);return el;};
+ const request=async(url,body)=>{const r=await fetch(url,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Ошибка акции');return d;};
+ const button=(p,t,fn)=>{const b=add(p,t,'button');b.type='button';b.className='secondary';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){showNotice(e.message);}finally{b.disabled=false;}};return b;};
+ const rules='Передайте код новому организатору. Он должен принять приглашение до создания первой заявки на розыгрыш. Зачёт — после первого завершённого розыгрыша с проверенными подписками и победителем. Один организатор засчитывается один раз. Награда пока не назначена.';
+ window.rgOpenOrganizerReferral=async()=>{
+  const p=window.openProfileWindow('Приведи организатора','organizer_referral');if(!p)return;
+  const marker=document.createElement('span');p.replaceChildren(marker);marker.textContent='Загрузка…';const current=()=>marker.isConnected&&p.dataset.section==='organizer_referral';
+  try{const d=await request('/api/organizer-referral/status');if(!current())return;marker.replaceChildren();p.replaceChildren(marker);add(marker,rules);add(marker,d.enabled?'Тестовый приём приглашений открыт':'Приём приглашений пока закрыт','h4');
+   add(marker,'Приняли приглашение: '+d.accepted);add(marker,'Подтверждённые организаторы: '+d.qualified);add(marker,'Ожидают подтверждения: '+d.pending);
+   if(d.incoming)add(marker,d.incoming==='qualified'?'Ваше приглашение подтверждено':'Ваше приглашение принято. Создайте и завершите розыгрыш.');
+   if(d.enabled){
+    button(marker,'Получить код приглашения',async()=>{const v=await request('/api/organizer-referral/invite',{});if(!current())return;marker.querySelector('[data-org-code]')?.remove();const c=add(marker,'','div');c.dataset.orgCode='1';const input=document.createElement('input');input.type='text';input.readOnly=true;input.setAttribute('aria-label','Код приглашения организатора');input.value=v.code;input.style.width='100%';c.append(input);button(c,'Копировать код',async()=>{try{await navigator.clipboard.writeText(input.value);showNotice('Код скопирован');}catch{input.focus();input.select();showNotice('Код выделен. Скопируйте вручную.');}});});
+    if(d.can_accept){const label=add(marker,'Код приглашения','label'),input=document.createElement('input');input.type='text';input.maxLength=32;input.autocomplete='off';label.append(input);button(marker,'Принять приглашение',async()=>{if(!confirm('Привязать приглашение? Выбрать другого пригласившего после этого нельзя.'))return;await request('/api/organizer-referral/accept',{code:input.value});if(current())await window.rgOpenOrganizerReferral();});}
+   }
+   button(marker,'Обновить',()=>window.rgOpenOrganizerReferral());
+  }catch(e){if(current())marker.textContent=e.message;}
+ };
+ window.loadOwnerOrganizerReferral=async(before)=>{
+  const p=document.getElementById('adminWindowContent');if(!p)return;
+  try{const d=await request('/api/admin/organizer-referral'+(before?'?before='+Number(before):''));if(p.dataset.loader!=='loadOwnerOrganizerReferral')return;p.replaceChildren();add(p,rules);add(p,'Тестовый режим. Начислений и выплат нет.');
+   add(p,d.enabled?'Приём приглашений открыт':'Приём приглашений закрыт','h4');
+   button(p,d.enabled?'Закрыть приём приглашений':'Открыть тестовый приём приглашений',async()=>{if(!confirm(d.enabled?'Остановить новые приглашения? Уже принятые сохранятся.':'Открыть тестовый приём приглашений без обещания награды?'))return;await request('/api/admin/organizer-referral/settings',{enabled:!d.enabled,confirmed:true});await window.loadOwnerOrganizerReferral();});
+   add(p,'Принято: '+d.accepted+' · Подтверждено: '+d.qualified+' · Ожидают: '+d.pending);
+   for(const r of d.rows){const c=add(p,'','div');c.className='admin-item';add(c,'Приглашение №'+r.id,'h4');add(c,'Пригласивший: '+r.inviter+' · Приглашённый: '+r.invitee);add(c,r.qualified_giveaway_id?'Подтверждено · розыгрыш №'+r.qualified_giveaway_id:'Ожидает подтверждённой жеребьёвки');}
+   if(!d.rows.length)add(p,'Приглашений пока нет.');
+   if(before)button(p,'К началу',()=>window.loadOwnerOrganizerReferral());
+   if(d.next_before)button(p,'Следующая страница',()=>window.loadOwnerOrganizerReferral(d.next_before));
+  }catch(e){p.textContent=e.message;}
+ };
 })();

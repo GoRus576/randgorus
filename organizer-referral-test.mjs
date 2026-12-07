@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import {createOrganizerReferral} from './organizer-referral.js';
+const db=new Database(':memory:');
+try{
+ // Adversarial fixtures allow incomplete draw records to test exclusion.
+ db.exec(`CREATE TABLE users(max_user_id TEXT PRIMARY KEY);
+ CREATE TABLE giveaways(id INTEGER PRIMARY KEY,organizer_id TEXT,status TEXT,created_at TEXT);
+ CREATE TABLE giveaway_draws(giveaway_id INTEGER,eligibility_verified INTEGER,eligible_participants_count INTEGER,drawn_at TEXT);
+ CREATE TABLE giveaway_participants(giveaway_id INTEGER,user_id TEXT,eligible_at_draw INTEGER);
+ CREATE TABLE giveaway_winners(giveaway_id INTEGER,user_id TEXT);`);
+ for(let i=100;i<120;i++)db.prepare('INSERT INTO users VALUES(?)').run(String(i));
+ let now=Date.parse('2026-12-07T10:00:00Z');
+ db.prepare("INSERT INTO giveaways VALUES(1,'107','pending','2026-12-07 09:00:00')").run();
+ const r=createOrganizerReferral(db,()=>now);
+ assert.equal(r.enabled(),false);
+ assert.throws(()=>r.issue('100'),{status:409});
+ r.setEnabled(true);
+ const c=r.issue('100').code,d=r.issue('101').code,e=r.issue('102').code;
+ assert.match(c,/^[a-f0-9]{32}$/);assert.equal(r.issue('100').code,c);assert.notEqual(c,d);
+ assert.throws(()=>r.accept('100',c),{status:409});
+ assert.throws(()=>r.accept('999',c),{status:409});
+ assert.throws(()=>r.accept('103','bad'),{status:400});
+ assert.deepEqual(r.accept('101',c),{accepted:true,idempotent:false});
+ assert.deepEqual(r.accept('101',c),{accepted:true,idempotent:true});
+ assert.throws(()=>r.accept('101',e),{status:409});
+ assert.throws(()=>r.accept('100',d),{status:409});
+ assert.equal(r.accept('102',d).accepted,true);
+ assert.throws(()=>r.accept('100',e),{status:409});
+ assert.throws(()=>r.accept('107',c),{status:409});
+ db.prepare('DELETE FROM giveaways WHERE id=1').run();
+ assert.throws(()=>r.accept('107',c),{status:409});
+ db.prepare("INSERT INTO giveaways VALUES(2,'108','pending','2026-12-07 10:00:00')").run();
+ db.prepare('DELETE FROM giveaways WHERE id=2').run();
+ assert.throws(()=>r.accept('108',c),{status:409});
+ assert.equal(r.accept('103',c).accepted,true);
+ assert.equal(r.accept('104',c).accepted,true);
+ assert.equal(r.accept('105',c).accepted,true);
+ assert.equal(r.accept('106',c).accepted,true);
+ assert.deepEqual(r.userStats('100'),{enabled:true,rewards_enabled:false,can_accept:true,incoming:null,accepted:5,qualified:0,pending:5});
+ assert.equal(r.userStats('101').incoming,'accepted');
+ assert.throws(()=>db.prepare("UPDATE rg_org_referrals SET inviter='105' WHERE invitee='101'").run(),/organizer_referral_immutable/);
+ assert.throws(()=>db.prepare("DELETE FROM rg_org_referrals WHERE invitee='101'").run(),/organizer_referral_immutable/);
+ assert.throws(()=>db.prepare("DELETE FROM rg_org_referral_started WHERE organizer_id='108'").run(),/organizer_history_immutable/);
+ let gid=2;
+ function draw(uid,options={}){
+  const id=++gid;
+  db.prepare('INSERT INTO giveaways VALUES(?,?,?,?)').run(id,uid,options.status||'finished',options.created||'2026-12-07 10:01:00');
+  db.prepare('INSERT INTO giveaway_draws VALUES(?,?,?,?)').run(id,options.verified??1,options.count??1,options.at||'2026-12-07 10:02:00');
+  db.prepare('INSERT INTO giveaway_participants VALUES(?,?,?)').run(id,'119',options.eligible??1);
+  if(!options.noWinner)db.prepare('INSERT INTO giveaway_winners VALUES(?,?)').run(id,'119');
+  return id;
+ }
+ const first=draw('101');draw('101');draw('103',{verified:0});draw('104',{count:0,noWinner:true});draw('105',{noWinner:true});draw('106',{status:'active'});
+ assert.equal(r.userStats('100').qualified,0,'future draws must not count');
+ now+=180000;
+ assert.equal(r.userStats('100').qualified,1);
+ assert.equal(r.userStats('101').incoming,'qualified');
+ assert.equal(r.list().rows.find(x=>x.invitee==='101').qualified_giveaway_id,first);
+ assert.equal(r.userStats('100').pending,4);
+ assert.ok(!JSON.stringify(r.userStats('100')).includes(c));
+ r.setEnabled(false);
+ assert.throws(()=>r.issue('100'),{status:409});
+ assert.throws(()=>r.accept('109',c),{status:409});
+ draw('103');
+ assert.equal(r.userStats('100').qualified,2,'existing invitations continue to qualify after closing');
+ assert.equal(r.userStats('100').rewards_enabled,false);
+ assert.equal(r.list().qualified,2);
+ assert.throws(()=>r.list(0),{status:400});
+ assert.equal(r.list(2).rows.length,1);
+ // Migration/restart cannot erase codes, history or configuration.
+ const reopened=createOrganizerReferral(db,()=>now);
+ assert.equal(reopened.enabled(),false);
+ assert.equal(reopened.userStats('100').qualified,2);
+ console.log('Organizer referral: closed default, stable codes, first-request guard survives deletion, self/cycle/rebind prevention, immutable records, verified draw once, pause and privacy OK');
+}finally{db.close();}

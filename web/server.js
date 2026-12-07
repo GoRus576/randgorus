@@ -20,6 +20,7 @@ import { readBonusWeights } from '../weighted-draw.js';
 import { confirmedMemberIds } from '../required-max-channels.js';
 import { createRequiredChannelRuntime } from '../required-channel-runtime.js';
 import { createOrganizerRanking } from '../organizer-ranking.js';
+import { createOrganizerReferral } from '../organizer-referral.js';
 import { createExtraChannelDrafts } from '../extra-channel-drafts.js';
 
 process.umask(0o077);
@@ -2414,6 +2415,30 @@ app.post('/api/admin/bonus-campaigns/:id/archive',(req,res)=>{
  const a=requireAdmin(req,res);if(!a)return;
  const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1||req.body?.confirmed!==true)return res.status(400).json({error:'Подтвердите архивирование'});
  try{db.transaction(()=>{promotions.archive(id);moderators.audit(a.userId,String(id),'bonus_archive');}).immediate();res.json({success:true});}catch(e){res.status(409).json({error:'После публикации розыгрыша условия акции изменить нельзя'});}
+});
+const organizerReferral=createOrganizerReferral(db);
+const referralError=(res,e)=>res.status(e.status||500).json({error:e.status?e.message:'Ошибка акции'});
+app.get('/api/organizer-referral/status',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ res.setHeader('Cache-Control','no-store');res.json(organizerReferral.userStats(a.userId));
+});
+app.post('/api/organizer-referral/invite',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ try{res.setHeader('Cache-Control','no-store');res.json(organizerReferral.issue(a.userId));}catch(e){referralError(res,e);}
+});
+app.post('/api/organizer-referral/accept',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ if(!consumeWindowAttempt(bonusInviteAttempts,'org:'+a.userId,15,60000).allowed)return res.status(429).json({error:'Слишком много попыток'});
+ try{res.setHeader('Cache-Control','no-store');res.json(organizerReferral.accept(a.userId,req.body?.code));}catch(e){referralError(res,e);}
+});
+app.get('/api/admin/organizer-referral',(req,res)=>{
+ if(!requireAdmin(req,res))return;
+ try{res.setHeader('Cache-Control','no-store');res.json(organizerReferral.list(req.query.before===undefined?undefined:Number(req.query.before)));}catch(e){referralError(res,e);}
+});
+app.post('/api/admin/organizer-referral/settings',(req,res)=>{
+ const a=requireAdmin(req,res);if(!a)return;
+ if(req.body?.confirmed!==true||typeof req.body?.enabled!=='boolean')return res.status(400).json({error:'Подтвердите режим приёма приглашений'});
+ try{db.transaction(()=>{organizerReferral.setEnabled(req.body.enabled);moderators.audit(a.userId,'organizer_referral',req.body.enabled?'organizer_referral_enable':'organizer_referral_disable');}).immediate();res.json({enabled:organizerReferral.enabled(),rewards_enabled:false});}catch(e){referralError(res,e);}
 });
 const organizerRanking=createOrganizerRanking(db);
 app.get('/api/admin/bonus-organizer-ranking',(req,res)=>{
