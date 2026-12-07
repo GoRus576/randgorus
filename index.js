@@ -13,6 +13,7 @@ import { createNotificationQueue } from './notification-queue.js';
 import { validMaxId, confirmedChannelOwner, inspectOwnedChannel } from './channel-ownership.js';
 import { commitmentForActivation, computeDrawOutcome, DRAW_PROTOCOL_VERSION } from './draw-proof.js';
 import { readBonusWeights } from './weighted-draw.js';
+import { confirmedMemberIds } from './required-max-channels.js';
 
 process.umask(0o077);
 
@@ -837,7 +838,7 @@ async function verifyGiveawayChannel(g) {
 
 async function isSubscribed(chatId, userId) {
   const response = await bot.api.getChatMembers(Number(chatId), { user_ids: [Number(userId)], count: 1 });
-  return Array.isArray(response?.members) && response.members.some(m => String(m.user_id) === String(userId));
+  return confirmedMemberIds(response,[String(userId)]).has(String(userId));
 }
 
 async function pauseGiveawaysForChannel(chatId, reason) {
@@ -938,7 +939,7 @@ async function eligibleParticipantsAtDraw(giveaway) {
     for (let i = 0; i < numericParticipants.length; i += 100) {
       const batch = numericParticipants.slice(i, i + 100).map(Number);
       const response = await bot.api.getChatMembers(Number(giveaway.channel_chat_id), { user_ids: batch, count: batch.length });
-      for (const member of response?.members || []) if (member?.user_id != null) subscribed.add(String(member.user_id));
+      for (const memberId of confirmedMemberIds(response,batch)) subscribed.add(memberId);
     }
   } catch (e) {
     console.error('Draw subscription verification:', e.message);

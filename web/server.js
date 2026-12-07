@@ -17,6 +17,7 @@ import { createMaintenance } from '../maintenance.js';
 import { validMaxId, confirmedChannelOwner } from '../channel-ownership.js';
 import { commitmentForActivation, computeDrawOutcome, DRAW_PROTOCOL_VERSION } from '../draw-proof.js';
 import { readBonusWeights } from '../weighted-draw.js';
+import { confirmedMemberIds } from '../required-max-channels.js';
 
 process.umask(0o077);
 
@@ -801,7 +802,7 @@ async function publishGiveawayToMainChannelWeb(giveawayId) {
 async function verifyChannelMember(chatId, userId) {
   try {
     const data = await maxApi(`/chats/${Number(chatId)}/members`, { query: { user_ids: Number(userId), count: 1 } });
-    return Array.isArray(data?.members) && data.members.some(m => String(m.user_id) === String(userId));
+    return confirmedMemberIds(data,[String(userId)]).has(String(userId));
   } catch (e) {
     console.error('Subscription check error:', e.message);
     throw new Error('Не удалось проверить подписку на канал. Попробуйте ещё раз');
@@ -910,7 +911,7 @@ async function eligibleParticipantsAtDraw(giveaway) {
     for (let i = 0; i < numericParticipants.length; i += 100) {
       const batch = numericParticipants.slice(i, i + 100);
       const data = await maxApi(`/chats/${Number(giveaway.channel_chat_id)}/members`, { query: { user_ids: batch.join(','), count: batch.length } });
-      for (const member of data?.members || []) if (member?.user_id != null) subscribed.add(String(member.user_id));
+      for (const memberId of confirmedMemberIds(data,batch)) subscribed.add(memberId);
     }
   } catch (e) {
     console.error('Draw subscription verification:', e.message);
