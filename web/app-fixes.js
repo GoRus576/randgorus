@@ -3050,3 +3050,61 @@ window.loadAdminAdvertising=async function(){
   const b=document.createElement('button');b.type='button';b.id='rgMyReportsEntry';b.className='secondary';b.textContent='Мои жалобы';b.onclick=()=>window.rgOpenMyReports();anchor.after(b);
  };
 })();
+
+(function(){
+ const add=(p,t,tag='p')=>{const el=document.createElement(tag);el.textContent=t;p.append(el);return el;};
+ const key=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+ const req=async(url,body)=>{const r=await fetch(url,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json();if(!r.ok)throw Error(d.error||'Ошибка ограничения');return d;};
+ const btn=(p,t,fn)=>{const b=add(p,t,'button');b.type='button';b.className='secondary';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){showNotice(e.message);}finally{b.disabled=false;}};return b;};
+ const input=(p,t)=>{const l=add(p,t,'label'),i=document.createElement('input');i.setAttribute('aria-label',t);l.append(i);return i;};
+ const select=(p,t,options)=>{const l=add(p,t,'label'),i=document.createElement('select');i.setAttribute('aria-label',t);l.append(i);for(const [v,label] of options){const o=add(i,label,'option');o.value=v;}return i;};
+ const date=v=>new Date(v).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК';
+ const kindName=k=>k==='organizer'?'Организатор':'Канал MAX';
+ const states={active:'Действует',expired:'Срок истёк',revoked:'Снято'};
+ async function list(loader,filter='active',before){
+  const p=document.getElementById('adminWindowContent');if(!p)return;
+  const panel=document.createElement('div');p.replaceChildren(panel);panel.textContent='Загрузка…';
+  const current=()=>panel.isConnected&&p.dataset.loader===loader;
+  try{
+   const a=await req('/api/auth/session'),d=await req('/api/admin/blocks?status='+filter+(before?'&before='+before:''));if(!current())return;panel.replaceChildren();
+   const rights=a.moderator_permissions||[],has=k=>a.is_admin||rights.includes(k);
+   add(panel,'Ограничения организаторов и каналов','h3');add(panel,'Запрет создания и новой публикации. Действующие розыгрыши и их результаты не изменяются.');
+   if(has('blocks_add')){
+    const form=add(panel,'','div');form.className='admin-item';add(form,'Добавить ограничение','h4');
+    const kind=select(form,'Тип ограничения',[['organizer','Организатор'],['channel','Канал MAX']]),id=input(form,'MAX ID'),duration=select(form,'Срок',[['1','1 сутки'],['7','7 суток'],['30','30 суток'],...(a.is_admin?[['90','90 суток'],['forever','Бессрочно']]:[])]),reason=input(form,'Причина (видна пользователю)');
+    reason.maxLength=500;const report=has('reports')?input(form,'Номер подтверждённой жалобы (необязательно)'):null;
+    let requestKey=key();for(const f of [kind,id,duration,reason,report].filter(Boolean))f.oninput=()=>{requestKey=key();};
+    btn(form,'Добавить ограничение',async()=>{
+     if(!id.value.trim()||!reason.value.trim())throw Error('Укажите ID и причину');
+     if(!confirm('Ограничить создание и новую публикацию розыгрышей? Причина будет видна пользователю.'))return;
+     const fields=[kind,id,duration,reason,report].filter(Boolean);for(const f of fields)f.disabled=true;
+     try{await req('/api/admin/blocks',{kind:kind.value,target_id:id.value.trim(),reason:reason.value,duration_days:duration.value==='forever'?null:Number(duration.value),request_key:requestKey,report_id:report?.value.trim()?Number(report.value):null,confirmed:true});if(current())await list(loader,filter);}finally{for(const f of fields)f.disabled=false;}
+    });
+   }
+   const filters=add(panel,'','div');for(const [v,t] of [['active','Действующие'],['expired','Истёкшие'],['revoked','Снятые'],['all','Все']]){const b=btn(filters,t,()=>list(loader,v));b.setAttribute('aria-pressed',String(filter===v));}
+   if(!d.rows.length)add(panel,'Ограничений нет.');
+   for(const r of d.rows){const c=add(panel,'','div');c.className='admin-item';add(c,'№ '+r.id+' · '+kindName(r.kind)+' · '+r.target_id,'h4');add(c,states[r.state]);add(c,r.reason);add(c,'Создано: '+r.created_at+' UTC');add(c,r.expires_ms===null?'Бессрочно':'До: '+date(r.expires_ms));if(r.created_by)add(c,'Установил: '+r.created_by);if(r.report_id)add(c,'Подтверждённая жалоба № '+r.report_id);if(r.revoked_at)add(c,'Снято: '+r.revoked_at+' UTC · '+r.revoke_reason);
+    if(r.can_revoke){const reason=input(c,'Причина снятия № '+r.id);reason.maxLength=500;btn(c,'Снять ограничение',async()=>{if(!reason.value.trim())throw Error('Укажите причину');if(!confirm('Снять ограничение?'))return;await req('/api/admin/blocks/'+r.id+'/revoke',{reason:reason.value,confirmed:true});if(current())await list(loader,filter);});}
+   }
+   if(before)btn(panel,'К началу',()=>list(loader,filter));if(d.next_before)btn(panel,'Следующая страница',()=>list(loader,filter,d.next_before));btn(panel,'Обновить',()=>list(loader,filter,before));
+  }catch(e){if(current())panel.textContent=e.message;}
+ }
+ window.loadOwnerBlocks=()=>list('loadOwnerBlocks');
+ window.loadModeratorBlocks=()=>list('loadModeratorBlocks');
+ window.rgOpenRestrictions=async()=>{
+  const p=window.openProfileWindow('Мои ограничения','my_restrictions');if(!p)return;
+  const panel=document.createElement('div');p.replaceChildren(panel);panel.textContent='Загрузка…';
+  const current=()=>panel.isConnected&&p.dataset.section==='my_restrictions';
+  try{const d=await req('/api/restrictions/mine');if(!current())return;panel.replaceChildren();add(panel,'Ограничения на новые розыгрыши','h3');add(panel,'Действующие розыгрыши не изменяются. Если вы не согласны с ограничением, обратитесь в поддержку.');
+   if(!d.rows.length)add(panel,'Действующих ограничений нет.');
+   for(const r of d.rows){const c=add(panel,'','div');c.className='admin-item';add(c,kindName(r.kind)+' · '+r.target_id,'h4');add(c,r.reason);add(c,r.expires_ms===null?'Бессрочно':'До: '+date(r.expires_ms));}
+   btn(panel,'Обратная связь',()=>window.openFeedback());btn(panel,'Обновить',()=>window.rgOpenRestrictions());
+  }catch(e){if(current())panel.textContent=e.message;}
+ };
+ const previous=window.loadProfile;
+ if(typeof previous==='function')window.loadProfile=async function(...args){
+  await previous.apply(this,args);document.getElementById('rgRestrictionsEntry')?.remove();
+  const anchor=document.getElementById('profileStats');if(!anchor||!window.RG_AUTH_TOKEN||window.RG_APP_MODE!=='organizer')return;
+  const b=document.createElement('button');b.type='button';b.id='rgRestrictionsEntry';b.className='secondary';b.textContent='Мои ограничения';b.onclick=()=>window.rgOpenRestrictions();anchor.after(b);
+ };
+})();

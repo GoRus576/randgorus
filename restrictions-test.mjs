@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import {initializeDatabase} from './db-schema.js';
+import {initializeRestrictions,isRestricted,createRestrictions} from './restrictions.js';
+import {createModerators} from './moderator-rights.js';
+import {createGiveawayReports} from './giveaway-reports.js';
+const db=new Database(':memory:');
+try{
+ // Upgrade a legacy table with a still-active restriction, without losing history.
+ db.exec("CREATE TABLE rg_blocks(id INTEGER PRIMARY KEY,platform TEXT NOT NULL,kind TEXT NOT NULL,target_id TEXT NOT NULL,reason TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,revoked_at TEXT,revoke_reason TEXT); CREATE UNIQUE INDEX rg_blocks_active ON rg_blocks(platform,kind,target_id) WHERE revoked_at IS NULL; INSERT INTO rg_blocks(platform,kind,target_id,reason) VALUES('MAX','organizer','600','Legacy restriction');");
+ initializeDatabase(db);
+ for(const id of ['100','200','300','400','500','600','700'])db.prepare('INSERT INTO users(max_user_id,first_name) VALUES(?,?)').run(id,'QA');
+ const mods=createModerators(db,'100');mods.update('100','200',['blocks_add','blocks_revoke','reports']);mods.update('100','300',['blocks_add']);mods.update('100','400',['blocks_revoke']);
+ const notify=(key,uid,msg,fmt)=>!!db.prepare('INSERT INTO notification_outbox(event_key,user_id,message,format) VALUES(?,?,?,?)').run(key,String(uid),msg,fmt).changes;
+ const options={owner:'100',moderators:mods,notify},r=createRestrictions(db,options);
+ for(const [id,uid] of [[-801,'100'],[-802,'200'],[-803,'500']])db.prepare("INSERT INTO channels(chat_id,owner_user_id,title,link,normalized_link,is_channel,bot_is_admin,active) VALUES(?,?,?,?,?,1,1,1)").run(id,uid,'QA','https://max.ru/qa-'+Math.abs(id),'max.ru/qa-'+Math.abs(id));
+ assert.equal(isRestricted(db,'600',''),true);
+ assert.equal(r.list('100').rows[0].expires_ms,null);
+ assert.throws(()=>r.revoke('400',1,{reason:'QA',confirmed:true}),{status:403});
+ const make=(actor,kind,target_id,duration_days,key,extra={})=>r.add(actor,{kind,target_id,reason:'QA restriction',duration_days,request_key:key,confirmed:true,...extra});
+ assert.throws(()=>make('400','organizer','500',1,'qa-block-key-00001'),{status:403});
+ assert.throws(()=>make('200','organizer','100',1,'qa-block-key-00002'),{status:403});
+ assert.throws(()=>make('200','organizer','300',1,'qa-block-key-00003'),{status:403});
+ assert.throws(()=>make('200','channel','-801',1,'qa-block-key-00004'),{status:403});
+ assert.throws(()=>make('200','organizer','500',null,'qa-block-key-00005'),{status:403});
+ assert.throws(()=>make('100','organizer','999',1,'qa-block-key-00006'),{status:404});
+ const block=make('200','organizer','500',7,'qa-block-key-00007');
+ assert.equal(make('200','organizer','500',7,'qa-block-key-00007').duplicate,true);
+ assert.throws(()=>make('200','organizer','500',1,'qa-block-key-00007'),{status:409});
+ assert.throws(()=>make('100','organizer','500',1,'qa-block-key-00008'),{status:409});
+ assert.equal(isRestricted(db,'500',''),true);
+ assert.throws(()=>db.prepare("INSERT INTO giveaways(title,status,organizer_id) VALUES('QA','pending','500')").run(),/RG_BLOCKED/);
+ assert.equal(r.mine('500').length,1);assert.equal(r.mine('700').length,0);
+ assert.ok(!('created_by' in r.mine('500')[0]));
+ assert.throws(()=>r.revoke('300',block.id,{reason:'QA',confirmed:true}),{status:403});
+ assert.equal(r.revoke('400',block.id,{reason:'QA lifted',confirmed:true}).duplicate,false);
+ assert.equal(r.revoke('400',block.id,{reason:'QA lifted',confirmed:true}).duplicate,true);
+ assert.equal(isRestricted(db,'500',''),false);
+ // Expired history is preserved and does not prevent a new restriction.
+ const expired=Number(db.prepare("INSERT INTO rg_blocks(platform,kind,target_id,reason,created_at,expires_ms,created_by) VALUES('MAX','organizer','700','Expired QA',datetime('now','-2 days'),(unixepoch('now')-86400)*1000,'100')").run().lastInsertRowid);
+ assert.equal(isRestricted(db,'700',''),false);
+ assert.equal(r.list('100','expired').rows[0].id,expired);
+ const renewed=make('100','organizer','700',1,'qa-block-key-00009');assert.ok(renewed.id!==expired);
+ assert.equal(r.list('400').rows.find(x=>x.id===renewed.id).can_revoke,false);
+ assert.throws(()=>r.revoke('400',renewed.id,{reason:'QA',confirmed:true}),{status:403});
+ assert.throws(()=>db.prepare('UPDATE rg_blocks SET expires_ms=0 WHERE id=?').run(renewed.id),/restriction_history_locked/);
+ assert.throws(()=>db.prepare('DELETE FROM rg_blocks WHERE id=?').run(expired),/restriction_history_locked/);
+ // An already active giveaway is not modified, but pending publication is blocked.
+ const g=Number(db.prepare("INSERT INTO giveaways(title,status,organizer_id) VALUES('QA existing','pending','500')").run().lastInsertRowid);
+ const cb=make('100','channel','-803',1,'qa-block-key-00010');
+ assert.equal(isRestricted(db,'500',-803),true);
+ assert.equal(r.mine('500').length,1);
+ assert.throws(()=>db.prepare("INSERT INTO giveaways(title,status,organizer_id,channel_chat_id) VALUES('QA','pending','500',-803)").run(),/RG_BLOCKED/);
+ r.revoke('100',cb.id,{reason:'QA release',confirmed:true});
+ assert.equal(isRestricted(db,'500',-803),false);
+ const rollback=createRestrictions(db,{...options,notify:()=>false});
+ assert.throws(()=>rollback.add('100',{kind:'organizer',target_id:'500',reason:'QA rollback',duration_days:1,request_key:'qa-block-key-00011',confirmed:true}),/notification not queued/);
+ assert.equal(isRestricted(db,'500',''),false);
+ assert.equal(db.prepare('SELECT status FROM giveaways WHERE id=?').get(g).status,'pending');
+ initializeRestrictions(db);
+ assert.equal(isRestricted(db,'700',''),true);assert.equal(isRestricted(db,'600',''),true);
+ assert.equal(db.pragma('integrity_check',{simple:true}),'ok');
+ console.log('Restrictions: legacy migration, expiry, reissue, protected targets, separate add/revoke rights, owner protection, idempotency, SQL guards, private user view, rollback and history OK');
+}finally{db.close();}

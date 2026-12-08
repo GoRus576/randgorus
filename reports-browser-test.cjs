@@ -325,6 +325,33 @@ try{
  await reportPanel.getByText('QA browser decision',{exact:true}).waitFor();
  await owner.locator('#profileWindow .close').click();
  checks++;console.log('PASS report form, explicit decision, closed archive and complainant history');
+ const blockFixture=new Database(path.join(work,'qa.db'));
+ try{blockFixture.prepare("INSERT INTO channels(chat_id,owner_user_id,title,link,normalized_link,is_channel,bot_is_admin,active) VALUES(-9201,'100','QA restriction channel','https://max.ru/qa-restriction','max.ru/qa-restriction',1,1,1)").run();}finally{blockFixture.close();}
+ await owner.evaluate(()=>window.openAdminWindow('Чёрный список','loadOwnerBlocks'));
+ const blocksPanel=owner.locator('#adminWindowContent');
+ await blocksPanel.getByLabel('Тип ограничения',{exact:true}).selectOption('channel');
+ await blocksPanel.getByLabel('MAX ID',{exact:true}).fill('-9201');
+ await blocksPanel.getByLabel('Срок',{exact:true}).selectOption('7');
+ await blocksPanel.getByLabel('Причина (видна пользователю)',{exact:true}).fill('QA browser restriction');
+ await blocksPanel.getByRole('button',{name:'Добавить ограничение',exact:true}).click();
+ await blocksPanel.getByRole('heading',{name:'№ 1 · Канал MAX · -9201',exact:true}).waitFor();
+ await owner.locator('#adminWindow .close').click();
+ await owner.locator('#rgNavProfile').click();
+ await owner.locator('#rgRestrictionsEntry').click();
+ await reportPanel.getByText('QA browser restriction',{exact:true}).waitFor();
+ await owner.locator('#profileWindow .close').click();
+ await owner.evaluate(()=>window.openAdminWindow('Чёрный список','loadOwnerBlocks'));
+ await blocksPanel.getByLabel('Причина снятия № 1',{exact:true}).fill('QA browser release');
+ await blocksPanel.getByRole('button',{name:'Снять ограничение',exact:true}).click();
+ await blocksPanel.getByText('Ограничений нет.',{exact:true}).waitFor();
+ await blocksPanel.getByRole('button',{name:'Снятые',exact:true}).click();
+ await blocksPanel.getByText(/QA browser release/).waitFor();
+ await owner.locator('#adminWindow .close').click();
+ await owner.locator('#rgNavProfile').click();
+ await owner.locator('#rgRestrictionsEntry').click();
+ await reportPanel.getByText('Действующих ограничений нет.',{exact:true}).waitFor();
+ await owner.locator('#profileWindow .close').click();
+ checks++;console.log('PASS owner temporary restriction, private status and revocation archive');
  const desktop=await pageFor(100,1280,800);await desktop.locator('#adminNav').click();await desktop.waitForTimeout(300);await geometry(desktop,'desktop admin');
  assert.deepEqual(errors,[],'uncaught browser errors');assert.deepEqual(bad,[],'server errors');console.log('Browser QA: '+checks+' checks OK; no uncaught JS errors or HTTP 5xx');
 }catch(e){console.error('Browser error:',e.message);console.error('Page errors:',JSON.stringify(errors));console.error('5xx:',JSON.stringify(bad));console.error('Server:',log.slice(-1000));throw e;}

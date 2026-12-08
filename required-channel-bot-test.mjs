@@ -10,7 +10,6 @@ import {confirmedMemberIds} from './required-max-channels.js';
 import {confirmedChannelOwner} from './channel-ownership.js';
 import {commitmentForActivation} from './draw-proof.js';
 const db=new Database(':memory:');initializeDatabase(db);const promotions=createPromotions(db);
-db.exec('CREATE TABLE rg_blocks(platform TEXT,kind TEXT,target_id TEXT,revoked_at TEXT)');
 const drafts=createExtraChannelDrafts(db),requiredChannelRuntime=createRequiredChannelRuntime(db,{publicationEnabled:true});
 db.prepare("INSERT INTO users(max_user_id,first_name) VALUES('100','QA participant'),('200','QA organizer'),('300','QA participant 2')").run();
 const ins=db.prepare("INSERT INTO channels(chat_id,owner_user_id,title,link,normalized_link,is_channel,bot_is_admin,active) VALUES(?,?,?,?,?,1,1,1)");

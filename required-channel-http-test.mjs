@@ -85,9 +85,9 @@ try{
  await setMode('unconfirmed');
  await call('/api/admin/giveaways/'+gid+'/status',409,owner,{status:'active'});
  await setMode('all');
- const blocked=await call('/api/admin/blocks',201,owner,{kind:'channel',target_id:'-883',reason:'QA'});
+ const blocked=await call('/api/admin/blocks',201,owner,{kind:'channel',target_id:'-883',reason:'QA',duration_days:1,request_key:'qa-multichannel-block-001',confirmed:true});
  await call('/api/admin/giveaways/'+gid+'/status',409,owner,{status:'active'});
- const blocks=await call('/api/admin/blocks',200,owner);await call('/api/admin/blocks/'+blocks.find(r=>r.target_id==='-883').id+'/revoke',200,owner,{reason:'QA'});
+ const blocks=await call('/api/admin/blocks',200,owner);await call('/api/admin/blocks/'+blocks.rows.find(r=>r.target_id==='-883').id+'/revoke',200,owner,{reason:'QA',confirmed:true});
  await call('/api/admin/giveaways/'+gid+'/status',200,owner,{status:'active'});
  const details=await call('/api/giveaways/'+gid,200,owner);assert.deepEqual(details.required_channels.map(c=>c.link),['https://max.ru/qa-multi-882','https://max.ru/qa-multi-883']);
  const verified=new Database(path.join(work,'qa.db'));

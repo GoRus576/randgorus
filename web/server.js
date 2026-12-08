@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import { initializeDatabase } from '../db-schema.js';
+import { isRestricted, createRestrictions } from '../restrictions.js';
 import { createModerators, RIGHTS } from '../moderator-rights.js';
 import { createAds } from '../advertising.js';
 import { createGiveawayPromotion } from '../giveaway-promotion.js';
@@ -894,7 +895,7 @@ async function discoverChannelsForOwner(ownerId) {
   return {discovered,error:''};
 }
 
-function rgBlocked(owner,chat){return !!db.prepare("SELECT 1 FROM rg_blocks WHERE platform='MAX' AND revoked_at IS NULL AND ((kind='organizer' AND target_id=?) OR (kind='channel' AND target_id=?)) LIMIT 1").get(String(owner),String(chat));}
+function rgBlocked(owner,chat){return isRestricted(db,owner,chat);}
 
 async function connectedChannelFor(ownerId, channelUrl) {
   if (rgBlocked(ownerId,'')) return null;
@@ -1289,6 +1290,7 @@ app.post('/api/giveaways', async (req, res) => {
     res.setHeader('Retry-After', String(createLimit.retryAfter));
     return res.status(429).json({ error: 'Слишком много созданных розыгрышей за короткое время. Попробуйте позже' });
   }
+  if(rgBlocked(s.userId,''))return res.status(409).json({error:'Создание розыгрышей ограничено администратором'});
   let channel;
   try { channel = await connectedChannelFor(s.userId, channelUrl); } catch { channel = null; }
   if (!channel) return res.status(400).json({ error: 'Канал не подключён. Добавьте бота RandGoRus в этот канал администратором и повторите' });
@@ -2258,25 +2260,24 @@ app.get('/api/admin/owner-directory/:kind',(req,res)=>{
  res.setHeader('Cache-Control','no-store');res.json({rows:rows.slice(0,50),hasMore:rows.length>50,nextOffset:offset+50});
 });
 
-db.exec(`CREATE TABLE IF NOT EXISTS rg_blocks (id INTEGER PRIMARY KEY, platform TEXT NOT NULL, kind TEXT NOT NULL, target_id TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, revoked_at TEXT, revoke_reason TEXT);
-CREATE UNIQUE INDEX IF NOT EXISTS rg_blocks_active ON rg_blocks(platform,kind,target_id) WHERE revoked_at IS NULL;
-CREATE TRIGGER IF NOT EXISTS rg_block_new_giveaway BEFORE INSERT ON giveaways WHEN EXISTS(SELECT 1 FROM rg_blocks WHERE platform='MAX' AND revoked_at IS NULL AND ((kind='organizer' AND target_id=CAST(NEW.organizer_id AS TEXT)) OR (kind='channel' AND target_id=CAST(NEW.channel_chat_id AS TEXT)))) BEGIN SELECT RAISE(ABORT,'RG_BLOCKED'); END;
-CREATE TRIGGER IF NOT EXISTS rg_block_publish BEFORE UPDATE OF status ON giveaways WHEN NEW.status='active' AND OLD.status IN ('pending','rejected') AND EXISTS(SELECT 1 FROM rg_blocks WHERE platform='MAX' AND revoked_at IS NULL AND ((kind='organizer' AND target_id=CAST(NEW.organizer_id AS TEXT)) OR (kind='channel' AND target_id=CAST(NEW.channel_chat_id AS TEXT)))) BEGIN SELECT RAISE(ABORT,'RG_BLOCKED'); END;
-CREATE TABLE IF NOT EXISTS rg_moderator_drafts (user_id TEXT PRIMARY KEY, permissions TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-`);
-app.get('/api/admin/blocks',(req,res)=>{if(!requireRight(req,res,'blocks_add','blocks_revoke'))return;res.json(db.prepare('SELECT * FROM rg_blocks ORDER BY id DESC LIMIT 200').all());});
+db.exec(`CREATE TABLE IF NOT EXISTS rg_moderator_drafts (user_id TEXT PRIMARY KEY, permissions TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);`);
+const restrictions=createRestrictions(db,{owner:ADMIN_ID,moderators,notify:enqueueNotification});
+const blockError=(res,e)=>res.status(e.status||500).json({error:e.status?e.message:'Ошибка ограничения'});
+app.get('/api/admin/blocks',(req,res)=>{
+ const a=requireRight(req,res,'blocks_add','blocks_revoke');if(!a)return;
+ try{res.json(restrictions.list(a.userId,req.query.status||'active',req.query.before===undefined?undefined:Number(req.query.before)));}catch(e){blockError(res,e);}
+});
 app.post('/api/admin/blocks',(req,res)=>{
- const actor=requireRight(req,res,'blocks_add');if(!actor)return;
- const b=req.body||{},kind=String(b.kind||''),id=String(b.target_id||'').trim(),reason=String(b.reason||'').trim();
- if(!['organizer','channel'].includes(kind)||!(/^-?[1-9]\d{0,15}$/.test(id))||!Number.isSafeInteger(Number(id))||(kind==='organizer'&&Number(id)<1)||!reason||reason.length>500)return res.status(400).json({error:'Проверьте ID и причину'});
- if(kind==='organizer'&&id===ADMIN_ID)return res.status(403).json({error:'Владельца нельзя заблокировать'});
- if(!isAdminSession(actor)&&kind==='organizer'&&moderators.rights(id).length)return res.status(403).json({error:'Блокировка модератора доступна владельцу'});
- if(db.prepare("SELECT 1 FROM rg_blocks WHERE platform='MAX' AND kind=? AND target_id=? AND revoked_at IS NULL").get(kind,id))return res.status(409).json({error:'Ограничение уже существует'});
- db.transaction(()=>{const r=db.prepare("INSERT INTO rg_blocks(platform,kind,target_id,reason) VALUES('MAX',?,?,?)").run(kind,id,reason);moderators.audit(actor.userId,String(r.lastInsertRowid),'block_add',[],[kind,id]);}).immediate();res.status(201).json({success:true});
+ const a=requireRight(req,res,'blocks_add');if(!a)return;
+ try{const r=restrictions.add(a.userId,req.body||{});res.status(r.duplicate?200:201).json({...r,success:true});}catch(e){blockError(res,e);}
 });
 app.post('/api/admin/blocks/:id/revoke',(req,res)=>{
- const actor=requireRight(req,res,'blocks_revoke');if(!actor)return;const reason=String(req.body?.reason||'').trim();if(!reason||reason.length>500)return res.status(400).json({error:'Укажите причину снятия'});
- const r=db.transaction(()=>{const result=db.prepare("UPDATE rg_blocks SET revoked_at=CURRENT_TIMESTAMP,revoke_reason=? WHERE id=? AND revoked_at IS NULL").run(reason,Number(req.params.id));if(result.changes)moderators.audit(actor.userId,String(req.params.id),'block_revoke');return result;}).immediate();if(!r.changes)return res.status(404).json({error:'Ограничение не найдено'});res.json({success:true});
+ const a=requireRight(req,res,'blocks_revoke');if(!a)return;
+ try{res.json(restrictions.revoke(a.userId,Number(req.params.id),req.body||{}));}catch(e){blockError(res,e);}
+});
+app.get('/api/restrictions/mine',(req,res)=>{
+ const a=requireUser(req,res);if(!a)return;
+ res.json({rows:restrictions.mine(a.userId),scope:'new_giveaways_only'});
 });
 app.get('/api/admin/moderator-drafts',(req,res)=>{if(!requireAdmin(req,res))return;res.json(db.prepare('SELECT * FROM rg_moderator_drafts ORDER BY updated_at DESC LIMIT 200').all());});
 app.post('/api/admin/moderator-drafts',(req,res)=>{if(!requireAdmin(req,res))return;const id=String(req.body?.user_id||'').trim(),perms=req.body?.permissions;if(!/^[1-9]\d{0,15}$/.test(id)||!Number.isSafeInteger(Number(id))||id===ADMIN_ID||!Array.isArray(perms)||perms.some(x=>!['review','reports','support'].includes(x)))return res.status(400).json({error:'Некорректные данные'});db.prepare("INSERT INTO rg_moderator_drafts(user_id,permissions) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET permissions=excluded.permissions,updated_at=CURRENT_TIMESTAMP").run(id,JSON.stringify([...new Set(perms)]));res.json({success:true});});

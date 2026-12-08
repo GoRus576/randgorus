@@ -1,3 +1,4 @@
+import {isRestricted} from './restrictions.js';
 import {normalizeRequiredMaxChannels,MAX_EXTRA_CHANNELS} from './required-max-channels.js';
 // Draft planning only. No payments, participation rules or published channel lists are changed.
 export function createExtraChannelDrafts(db){
@@ -33,12 +34,13 @@ export function createExtraChannelDrafts(db){
   ON CONFLICT(giveaway_id) DO UPDATE SET slot_limit=excluded.slot_limit,granted_by=excluded.granted_by,reason=excluded.reason,updated_at=CURRENT_TIMESTAMP`).run(id,String(g.organizer_id),limit,String(actor),reason.trim());
   return {giveaway_id:id,slot_limit:limit};
  });
- const available=uid=>db.prepare("SELECT chat_id,title,link FROM channels WHERE owner_user_id=? AND active=1 AND bot_is_admin=1 AND is_channel=1 AND trim(link)<>'' ORDER BY updated_at DESC,chat_id LIMIT 200").all(String(uid));
+ const available=uid=>db.prepare("SELECT chat_id,title,link FROM channels WHERE owner_user_id=? AND active=1 AND bot_is_admin=1 AND is_channel=1 AND trim(link)<>'' ORDER BY updated_at DESC,chat_id LIMIT 200").all(String(uid)).filter(c=>!isRestricted(db,uid,c.chat_id));
  const plan=(id,uid,ids)=>{
   const g=pending(id,uid),d=get(id);
   if(!d||d.organizer_id!==String(uid))fail('Тестовый лимит не выдан',403);
   if(!Array.isArray(ids)||ids.length>d.slot_limit||ids.some(x=>!chatOk(x))||new Set(ids).size!==ids.length)fail('Проверьте количество и уникальность каналов');
   if(!ids.length)return {g,channels:[]};
+  if(ids.some(chat=>isRestricted(db,uid,chat)))fail('Организатор или канал ограничен администратором',409);
   const rows=ids.map(chat=>db.prepare("SELECT chat_id,title,link FROM channels WHERE chat_id=? AND owner_user_id=? AND active=1 AND bot_is_admin=1 AND is_channel=1").get(chat,String(uid)));
   if(rows.some(x=>!x))fail('Выберите только свои подключённые каналы',409);
   let normalized;
@@ -69,6 +71,7 @@ export function createExtraChannelDrafts(db){
  const checkCreate=(uid,ids,primary)=>{
   if(!Array.isArray(ids)||ids.length>MAX_EXTRA_CHANNELS||ids.some(x=>!chatOk(x))||new Set(ids).size!==ids.length)fail('Проверьте дополнительные каналы');
   if(!ids.length)return [];
+  if(ids.some(chat=>isRestricted(db,uid,chat)))fail('Организатор или канал ограничен администратором',409);
   const d=permit(uid);if(!d)fail('Тестовый лимит на создание не выдан',403);
   if(ids.length>d.slot_limit)fail('Лимит дополнительных каналов превышен',409);
   const rows=ids.map(chat=>db.prepare("SELECT chat_id,title,link FROM channels WHERE chat_id=? AND owner_user_id=? AND active=1 AND bot_is_admin=1 AND is_channel=1").get(chat,String(uid)));

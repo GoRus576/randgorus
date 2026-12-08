@@ -7,6 +7,7 @@ import path from 'path';
 import net from 'net';
 import { lookup } from 'dns/promises';
 import { initializeDatabase } from './db-schema.js';
+import { isRestricted } from './restrictions.js';
 import { createMaintenance } from './maintenance.js';
 import { createPromotions } from './promotions.js';
 import { createNotificationQueue, deliverWithDeadline } from './notification-queue.js';
@@ -770,7 +771,7 @@ async function showOrganizerMenu(ctx) {
   await ctx.reply('🎁 <b>Раздел организатора</b>\n\nЗдесь можно создать розыгрыш, подключить канал, смотреть свои розыгрыши и статистику.', { format: 'html', attachments: [organizerKeyboard(userId)] });
 }
 
-function rgBlocked(owner,chat){return !!db.prepare("SELECT 1 FROM rg_blocks WHERE platform='MAX' AND revoked_at IS NULL AND ((kind='organizer' AND target_id=?) OR (kind='channel' AND target_id=?)) LIMIT 1").get(String(owner),String(chat));}
+function rgBlocked(owner,chat){return isRestricted(db,owner,chat);}
 
 async function syncChannelRecord(chatId, ownerUserId) {
   const id=Number(chatId), owner=String(ownerUserId||'');

@@ -1,3 +1,4 @@
+import {isRestricted} from './restrictions.js';
 import {normalizeRequiredMaxChannels,missingMaxSubscriptions,eligibleMaxParticipants,confirmedMemberIds} from './required-max-channels.js';
 // No release switch in the live API. The rollout flag must be set on BOTH services
 // after end-to-end testing in MAX. Existing published rules are always enforced.
@@ -58,7 +59,7 @@ export function createRequiredChannelRuntime(db,{publicationEnabled=false}={}){
   const current=db.prepare('SELECT * FROM giveaways WHERE id=?').get(g.id);
   if(!current||JSON.stringify(current)!==JSON.stringify(g)||fingerprint(current)!==plan.fingerprint)fail('Условия изменились. Повторите модерацию','stale');
   // Recheck local moderation blocks atomically, including all extra channels.
-  if(plan.extras.length&&plan.channels.some(c=>db.prepare("SELECT 1 FROM rg_blocks WHERE platform='MAX' AND revoked_at IS NULL AND ((kind='organizer' AND target_id=?) OR (kind='channel' AND target_id=?))").get(String(current.organizer_id),String(c.chat_id))))fail('Организатор или канал ограничен администратором','blocked');
+  if(plan.extras.length&&plan.channels.some(c=>isRestricted(db,current.organizer_id,c.chat_id)))fail('Организатор или канал ограничен администратором','blocked');
   if(plan.extras.length&&!published(g.id)){
    if(!publicationEnabled)fail('Многоканальная публикация пока недоступна','draft_only');
    db.prepare('INSERT INTO rg_extra_channel_publications(giveaway_id,organizer_id,primary_chat_id,primary_link,selected_json) VALUES(?,?,?,?,?)').run(g.id,String(g.organizer_id),Number(g.channel_chat_id),g.channel_url,plan.selected_json);

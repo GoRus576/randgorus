@@ -1,4 +1,5 @@
 import { applyDatabaseInvariants } from './db-invariants.js';
+import { initializeRestrictions } from './restrictions.js';
 
 function ensureColumn(db, table, column, definition) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all();
@@ -349,6 +350,7 @@ export function initializeDatabase(db) {
   db.prepare("UPDATE giveaways SET image_token='' WHERE image_url LIKE '/api/giveaways/%/image' AND image_token=image_url").run();
 
   applyDatabaseInvariants(db);
+  initializeRestrictions(db);
   // Derived participant counters. Reconcile from authoritative rows on startup
   // inside the same write transaction as trigger installation.
   db.transaction(()=>{
